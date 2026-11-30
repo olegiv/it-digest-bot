@@ -7,14 +7,17 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-11-30
+
 ### Changed
 
 - Dependencies: `golang.org/x/net` v0.63.0, `golang.org/x/sync` v0.25.0,
-  `modernc.org/sqlite` v1.62.0 (with `modernc.org/libc` v1.80.1 and
-  `modernc.org/memory` v1.12.1, the exact versions sqlite v1.62.0
-  requires), `golang.org/x/sys` v0.50.0, `golang.org/x/text` v0.44.0 and
-  `github.com/spf13/pflag` v1.1.0. Routine updates; govulncheck reported
-  nothing for the previous versions.
+  `modernc.org/sqlite` v1.63.0 (with `modernc.org/libc` v1.80.1 and
+  `modernc.org/memory` v1.12.1, the exact versions sqlite v1.63.0
+  requires), `golang.org/x/sys` v0.50.0, `golang.org/x/text` v0.44.0,
+  `github.com/spf13/pflag` v1.1.0 and `github.com/ncruces/go-strftime`
+  v1.2.0. Routine updates; govulncheck reported nothing for the previous
+  versions.
 - `TestModerncPinnedToSQLite` fails whenever `modernc.org/libc` or
   `modernc.org/memory` differ from the exact versions `modernc.org/sqlite`
   requires in its own go.mod (a blanket `go get -u` raises them), and
@@ -70,13 +73,15 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   fine-grained token with no permissions is enough (`public_repo` is not
   needed).
 - Deploy scripts quote the SSH host in every `ssh` call.
-- `.claude/shared` submodule updated from d02ee2d to 4045037
+- `.claude/shared` submodule updated from d02ee2d to b44d5a3
   (claude-code-support-tools main). Every shared command that takes
   arguments now declares `argument-hint` (audit finding CC-001);
   `/commit-prepare` adds a mandatory uncached test gate on the exact tree
   to be committed; the Go toolchain hook also covers `go vet`, `make` and
   Go commands later in a command line, and warns when `jq` is missing;
-  the code-quality command and agent gain untrusted-checkout guards.
+  the code-quality command and agent gain untrusted-checkout guards;
+  `/commit-prepare` also reads the test gate from `AGENTS.md` and stops
+  when it and `CLAUDE.md` name different gates.
 - Removed Claude Code commands and an agent copied from another project
   (`.claude/commands/{build,clean,migrate,test}.md`,
   `.claude/agents/test-runner.md`): they described oCMS (`make assets`,
@@ -139,6 +144,14 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   "now tracked" notice is posted per source. Optional `[php] releases_url`
   and `advisories_url` overrides follow the existing feed URL rules and are
   printed by `digest config-check`.
+
+### Fixed
+
+- `make deploy` works with the openrsync that macOS ships as
+  `/usr/bin/rsync`. It rejected `--chmod=F644`, so the deploy copied the
+  binary and then failed before syncing the systemd units. Units are now
+  synced with `rsync -rlt` and set to `0644` over ssh afterwards, which
+  also repairs a unit whose mode changed without a content change.
 
 ### Security
 
@@ -227,7 +240,7 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   `modernc.org/sqlite`); `TestModerncPinnedToSQLite` fails any PR that
   gets them wrong.
 - GitHub Actions are pinned to full commit SHAs (`actions/checkout`
-  v6.1.0, `actions/setup-go` v6.5.0, `golangci/golangci-lint-action`
+  v7.0.1, `actions/setup-go` v7.1.0, `golangci/golangci-lint-action`
   v9.3.0) instead of movable tags.
 - `golang.org/x/net` updated to `v0.62.0` (with `golang.org/x/sync`
   `v0.24.0`, `golang.org/x/sys` `v0.49.0` and `golang.org/x/text`
@@ -597,7 +610,8 @@ Initial public release.
 - Full local security audit, all actionable findings (1 HIGH, 4 MEDIUM, 4 LOW)
   closed in source before the initial release.
 
-[Unreleased]: https://github.com/olegiv/it-digest-bot/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/olegiv/it-digest-bot/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/olegiv/it-digest-bot/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/olegiv/it-digest-bot/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/olegiv/it-digest-bot/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/olegiv/it-digest-bot/compare/v0.2.0...v0.3.0
