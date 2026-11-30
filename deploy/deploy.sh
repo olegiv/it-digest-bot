@@ -49,13 +49,16 @@ ssh "$HOST" "chmod 755 $REMOTE_BIN && $REMOTE_BIN -version"
 UNIT_SRC="$(dirname "${BASH_SOURCE[0]}")/systemd"
 
 echo "==> Syncing systemd unit files to $HOST:/etc/systemd/system/"
-# -rlt (no -pogD): don't carry the local owner, group or mode across —
-# rsync-as-root writes new files owned by root, and the mode is set
-# explicitly below. No --chmod: the openrsync that macOS ships as
+# -rl (no -tpogD): don't carry the local mtime, owner, group or mode
+# across — rsync-as-root writes new files owned by root, and the mode is
+# set explicitly below. No --chmod: the openrsync that macOS ships as
 # /usr/bin/rsync does not support it.
-# --checksum: compare by content, so mtime drift after `git checkout`
-# does not cause spurious transfers + reloads.
-RSYNC_OUTPUT=$(rsync -rlt --checksum --itemize-changes \
+# --checksum without -t: compare by content and leave identical files
+# untouched. Copying the local mtime, which changes with every checkout,
+# made systemd flag unchanged units as modified on disk
+# (NeedDaemonReload=yes) without the reload below, which only runs when
+# content changed.
+RSYNC_OUTPUT=$(rsync -rl --checksum --itemize-changes \
     "$UNIT_SRC/" "$HOST:/etc/systemd/system/")
 echo "$RSYNC_OUTPUT"
 
