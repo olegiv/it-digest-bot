@@ -46,15 +46,24 @@ scp "$LOCAL_BIN" "$HOST:$REMOTE_BIN"
 echo "==> chmod + version check"
 ssh "$HOST" "chmod 755 $REMOTE_BIN && $REMOTE_BIN -version"
 
+UNIT_SRC="$(dirname "${BASH_SOURCE[0]}")/systemd"
+
 echo "==> Syncing systemd unit files to $HOST:/etc/systemd/system/"
-# -rlpt (no -ogD): don't try to preserve local owner/group (which is the
-# dev user, not root) — rsync-as-root will write files owned by root.
+# -rlt (no -pogD): don't carry the local owner, group or mode across —
+# rsync-as-root writes new files owned by root, and the mode is set
+# explicitly below. No --chmod: the openrsync that macOS ships as
+# /usr/bin/rsync does not support it.
 # --checksum: compare by content, so mtime drift after `git checkout`
 # does not cause spurious transfers + reloads.
-RSYNC_OUTPUT=$(rsync -rlpt --checksum --itemize-changes --chmod=F644 \
-    "$(dirname "${BASH_SOURCE[0]}")/systemd/" \
-    "$HOST:/etc/systemd/system/")
+RSYNC_OUTPUT=$(rsync -rlt --checksum --itemize-changes \
+    "$UNIT_SRC/" "$HOST:/etc/systemd/system/")
 echo "$RSYNC_OUTPUT"
+
+# Unit files must be 0644 whatever the local checkout's modes: a new file
+# keeps its local mode (under the server's umask). Applied to every unit
+# we ship, so a mode that drifted without a content change is fixed too.
+UNIT_NAMES=$(cd "$UNIT_SRC" && printf '%q ' *)
+ssh "$HOST" "cd /etc/systemd/system && chmod 0644 -- $UNIT_NAMES"
 
 # --itemize-changes prefixes each file transferred TO the remote with '<f'.
 CHANGED_FILES=$(echo "$RSYNC_OUTPUT" | awk '/^<f/ {print $2}')
