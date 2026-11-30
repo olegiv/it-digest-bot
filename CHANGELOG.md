@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Fixed
+
+- `make deploy` no longer leaves systemd asking for a reload. It synced
+  the units with `rsync -t`, which copied the local file times to the
+  server even when the content was unchanged; after a fresh checkout,
+  systemd then flagged every unit as modified on disk
+  (`NeedDaemonReload=yes`) while the script only reloads on content
+  changes. Unchanged units are now left untouched, and changed ones are
+  still written and trigger the reload.
+
 ## [0.5.0] — 2026-11-30
 
 ### Changed
