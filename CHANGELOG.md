@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Changed
 
+- Dependencies: `github.com/mmcdole/gofeed` v1.7.0 (with
+  `github.com/mmcdole/goxpp/v2` v2.1.0). Developer and CI tools:
+  golangci-lint v2.15.0 and govulncheck v1.10.0 (`make install-tools`
+  installs them); the new linter reports nothing, and govulncheck finds
+  no vulnerabilities. Feed parsing is covered for RSS, Atom and RDF
+  ([#38](https://github.com/olegiv/it-digest-bot/issues/38)).
 - `digest notify`, the failure alert, now reads only `[telegram]` and
   `[log]` from `config.toml`. A config error elsewhere, which may be what
   failed the unit, no longer stops its alert too.

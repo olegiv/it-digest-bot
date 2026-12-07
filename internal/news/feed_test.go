@@ -23,7 +23,8 @@ func rssServer(t *testing.T, body string) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/rss+xml")
-		fmt.Fprint(w, body)
+		// A failed write shows up as a parse error in the client.
+		_, _ = fmt.Fprint(w, body)
 	}))
 }
 
@@ -47,6 +48,56 @@ const rssTmpl = `<?xml version="1.0" encoding="UTF-8"?>
     </item>
   </channel>
 </rss>`
+
+const atomTmpl = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>%s</title>
+  <link href="https://example.com"/>
+  <id>urn:example:feed</id>
+  <updated>%s</updated>
+  <entry>
+    <title>Fresh atom news</title>
+    <link href="https://example.com/fresh-atom"/>
+    <id>urn:example:fresh</id>
+    <updated>%s</updated>
+    <summary>Fresh body</summary>
+  </entry>
+  <entry>
+    <title>Old atom news</title>
+    <link href="https://example.com/old-atom"/>
+    <id>urn:example:old</id>
+    <updated>%s</updated>
+    <summary>Old body</summary>
+  </entry>
+</feed>`
+
+// TestFeedFetcherAtom checks that an Atom feed is parsed like RSS: title,
+// link href, date and the lookback window.
+func TestFeedFetcherAtom(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	fresh := now.Add(-2 * time.Hour).Format(time.RFC3339)
+	old := now.Add(-48 * time.Hour).Format(time.RFC3339)
+
+	srv := rssServer(t, fmt.Sprintf(atomTmpl, "AtomFeed", fresh, fresh, old))
+	defer srv.Close()
+
+	ff := NewFeedFetcher(
+		[]Feed{{Name: "AtomFeed", URL: srv.URL}},
+		testHTTP(),
+		WithLookback(24*time.Hour),
+	)
+	items, err := ff.FetchAll(context.Background())
+	if err != nil {
+		t.Fatalf("FetchAll: %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("got %d items, want 1 (only the fresh one)", len(items))
+	}
+	if items[0].Title != "Fresh atom news" || items[0].URL != "https://example.com/fresh-atom" || items[0].Source != "AtomFeed" {
+		t.Errorf("item = %+v", items[0])
+	}
+}
 
 func TestFeedFetcherBasic(t *testing.T) {
 	t.Parallel()
