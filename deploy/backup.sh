@@ -3,7 +3,7 @@
 # Pull a consistent SQLite snapshot of state.db from the server.
 #
 # Uses sqlite3's .backup command on the server (WAL-aware, locks the
-# DB briefly, safe while services run) and scp's the result into a
+# DB briefly, safe while services run) and copies the result into a
 # local backups/ dir with an ISO-8601 UTC timestamp.
 #
 # Requires sqlite3 on the server (`apt-get install sqlite3` on Ubuntu).
@@ -37,7 +37,7 @@ fi
 REMOTE_TMP="$REMOTE_TMPDIR/state.db"
 cleanup() {
   echo "==> Removing remote temp"
-  ssh "$HOST" "rm -rf '$REMOTE_TMPDIR'" || echo "warning: could not remove $REMOTE_TMPDIR on $HOST" >&2
+  ssh "$HOST" "sudo -u it-digest rm -rf '$REMOTE_TMPDIR'" || echo "warning: could not remove $REMOTE_TMPDIR on $HOST" >&2
 }
 trap cleanup EXIT
 
@@ -45,7 +45,9 @@ echo "==> Snapshotting $REMOTE_DB via sqlite3 .backup"
 ssh "$HOST" "sudo -u it-digest sqlite3 '$REMOTE_DB' \".backup '$REMOTE_TMP'\""
 
 echo "==> Copying to $LOCAL_FILE"
-scp "$HOST:$REMOTE_TMP" "$LOCAL_FILE"
+# Read as it-digest, the directory's owner: scp would read as the SSH login
+# user, which cannot enter the directory unless it is root.
+ssh "$HOST" "sudo -u it-digest cat '$REMOTE_TMP'" > "$LOCAL_FILE"
 chmod 600 "$LOCAL_FILE"
 
 echo ""
