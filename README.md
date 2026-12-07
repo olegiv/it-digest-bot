@@ -137,19 +137,19 @@ Once the server is bootstrapped, five ops helpers live in `deploy/` and are also
 
 | Makefile | Script | What it does |
 |---|---|---|
-| `make deploy` | `deploy/deploy.sh` | Run race tests (skip with `SKIP_TESTS=1`), build + scp `bin/digest-linux-amd64` to `/usr/local/bin/digest` (preserving the previous binary as `.prev`). Then rsync `deploy/systemd/` to `/etc/systemd/system/` — if any unit changed, `daemon-reload`; if any timer changed, restart it so the new schedule takes effect. Next timer fire uses the new binary and units. |
+| `make deploy` | `deploy/deploy.sh` | Run race tests (skip with `SKIP_TESTS=1`), build + scp `bin/digest-linux-amd64` to `/usr/local/bin/digest.new`, check that it runs, and rename it over `/usr/local/bin/digest` in one atomic step (preserving the previous binary as `.prev`), so a timer firing mid-upload never starts a half-written binary. Then rsync `deploy/systemd/` to `/etc/systemd/system/` — if any unit changed, `daemon-reload`; if any timer changed, restart it so the new schedule takes effect. Next timer fire uses the new binary and units. |
 | `make rollback` | `deploy/rollback.sh` | Swap `digest` ↔ `digest.prev` to revert a bad deploy. The failed binary is kept as `digest.failed` for inspection. |
-| `make backup` | `deploy/backup.sh` | `sqlite3 .backup` snapshot of `/var/lib/it-digest/state.db` → local `backups/state-<UTC-stamp>.db`. Requires `sqlite3` on the server. |
+| `make backup` | `deploy/backup.sh` | `sqlite3 .backup` snapshot of `/var/lib/it-digest/state.db` → local `backups/state-<UTC-stamp>.db` (mode 600). The server-side copy goes into a private temporary directory, removed afterwards. Requires `sqlite3` on the server. |
 | `make status` | `deploy/status.sh` | `systemctl list-timers` + binary version + last 20 journal lines for both services. |
 | `make dry-watch` | `deploy/dry-run.sh watch` | Run `digest watch --dry-run` on the server with the real env file loaded (no post, no DB write). |
 | `make dry-daily` | `deploy/dry-run.sh daily` | Run `digest daily --dry-run` on the server with the real env file loaded (no post, no DB write). |
-| `make uninstall` | `deploy/uninstall.sh` | Stop + disable timers, remove units, delete user + binary. Preserves `/etc/it-digest/` and `/var/lib/it-digest/`. Prompts unless given `--yes`. |
+| `make uninstall` | `deploy/uninstall.sh` | Stop + disable the watch, daily and backup timers, remove every unit (the alert template included), delete user, binaries and the backup script. Preserves `/etc/it-digest/`, `/var/lib/it-digest/` and `/var/backups/it-digest/`. Prompts unless given `--yes`. |
 
 A third systemd timer handles **daily server-side backups** automatically — no client interaction needed:
 
 | Component | Notes |
 |---|---|
-| `/usr/local/bin/it-digest-backup` | Script installed by `install.sh`. Runs `sqlite3 .backup` → gzip → `/var/backups/it-digest/state-<UTC>.db.gz`, prunes files older than `IT_DIGEST_BACKUP_KEEP_DAYS` (default 14). Requires `sqlite3` on the host. |
+| `/usr/local/bin/it-digest-backup` | Script installed by `install.sh`. Runs `sqlite3 .backup` → gzip → `/var/backups/it-digest/state-<UTC>.db.gz`, prunes files older than `IT_DIGEST_BACKUP_KEEP_DAYS` (default 14). To change it, add a drop-in on the server with `sudo systemctl edit it-digest-backup.service` (`[Service]` / `Environment=IT_DIGEST_BACKUP_KEEP_DAYS=30`); `deploy/deploy.env` does not reach the server. Requires `sqlite3` on the host. |
 | `it-digest-backup.service` | Oneshot, runs as `it-digest`, fully sandboxed (no network, read-only FS except `/var/backups/it-digest`). |
 | `it-digest-backup.timer` | `OnCalendar=*-*-* 03:00:00 Europe/Zurich`, `Persistent=true` — fires once a day, safely before the 08:00 daily digest. |
 

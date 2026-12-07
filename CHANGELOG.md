@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Security
+
+- `make backup` snapshots the database into a private temporary
+  directory on the server (mode 0700, owned by `it-digest`) instead of a
+  predictable `/tmp` file, removes it even when a step fails, and saves
+  the local copy with mode 600.
+- `make deploy` uploads the binary as `digest.new`, checks that it runs,
+  and renames it into place atomically, so a timer firing during the
+  upload never starts a half-written binary.
+
+### Fixed
+
+- `make uninstall` also stops and removes the backup timer and service,
+  the `it-digest-notify@` alert template and `it-digest-backup`, and
+  clears failed unit state. It used to leave them behind after deleting
+  the `it-digest` user they run as.
+- `IT_DIGEST_BACKUP_KEEP_DAYS` was offered in `deploy/deploy.env`, which
+  never reaches the server. It is now documented as a systemd drop-in for
+  `it-digest-backup.service`, and the backup script rejects a value that
+  is not a whole number of days.
+
 ### Changed
 
 - Planned work is now tracked in the
