@@ -40,11 +40,16 @@ make build-linux-amd64
 echo "==> Preserving current $REMOTE_BIN as ${REMOTE_BIN}.prev (if present)"
 ssh "$HOST" "if [[ -x $REMOTE_BIN ]]; then cp -p $REMOTE_BIN ${REMOTE_BIN}.prev; fi"
 
-echo "==> Copying to $HOST:$REMOTE_BIN"
-scp "$LOCAL_BIN" "$HOST:$REMOTE_BIN"
+# Copy next to the live binary, check that it runs, then rename it into
+# place: the rename is atomic, so a timer firing during the upload still
+# starts the old binary, never a half-written one, and a binary that does
+# not run is never installed.
+echo "==> Copying to $HOST:${REMOTE_BIN}.new"
+scp "$LOCAL_BIN" "$HOST:${REMOTE_BIN}.new"
 
-echo "==> chmod + version check"
-ssh "$HOST" "chmod 755 $REMOTE_BIN && $REMOTE_BIN -version"
+echo "==> chmod + version check + atomic swap"
+ssh "$HOST" "chmod 755 ${REMOTE_BIN}.new && ${REMOTE_BIN}.new -version && mv -f ${REMOTE_BIN}.new $REMOTE_BIN \
+  || { rm -f ${REMOTE_BIN}.new; echo 'error: new binary failed its version check; live binary unchanged' >&2; exit 1; }"
 
 UNIT_SRC="$(dirname "${BASH_SOURCE[0]}")/systemd"
 

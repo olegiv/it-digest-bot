@@ -31,15 +31,18 @@ HOST=$(resolve_host "$HOST_ARG") || exit 1
 
 cat <<EOF
 Uninstall plan for $HOST:
-  - stop + disable it-digest-watch.timer + it-digest-daily.timer
-  - remove /etc/systemd/system/it-digest-*.{service,timer}
-  - systemctl daemon-reload
+  - stop + disable the watch, daily and backup timers
+  - remove /etc/systemd/system/it-digest-*.{service,timer} and the
+    it-digest-notify@.service alert template
+  - systemctl daemon-reload + reset-failed
   - delete user + group 'it-digest'
-  - remove /usr/local/bin/digest
+  - remove /usr/local/bin/digest (+ .prev/.failed) and
+    /usr/local/bin/it-digest-backup
 
 Preserved (remove by hand if you want):
-  - /etc/it-digest/       (config + env secrets)
-  - /var/lib/it-digest/   (SQLite state.db + posts history)
+  - /etc/it-digest/          (config + env secrets)
+  - /var/lib/it-digest/      (SQLite state.db + posts history)
+  - /var/backups/it-digest/  (daily database backups)
 EOF
 
 if [[ $YES != --yes ]]; then
@@ -49,13 +52,21 @@ fi
 
 ssh "$HOST" bash <<'REMOTE'
 set -euo pipefail
-systemctl stop it-digest-watch.timer it-digest-daily.timer 2>/dev/null || true
-systemctl disable it-digest-watch.timer it-digest-daily.timer 2>/dev/null || true
+timers="it-digest-watch.timer it-digest-daily.timer it-digest-backup.timer"
+# shellcheck disable=SC2086 # the timer list is split on purpose
+systemctl stop $timers 2>/dev/null || true
+# shellcheck disable=SC2086
+systemctl disable $timers 2>/dev/null || true
 rm -f /etc/systemd/system/it-digest-watch.service \
       /etc/systemd/system/it-digest-watch.timer \
       /etc/systemd/system/it-digest-daily.service \
-      /etc/systemd/system/it-digest-daily.timer
+      /etc/systemd/system/it-digest-daily.timer \
+      /etc/systemd/system/it-digest-backup.service \
+      /etc/systemd/system/it-digest-backup.timer \
+      /etc/systemd/system/it-digest-notify@.service
+rm -rf /etc/systemd/system/it-digest-backup.service.d
 systemctl daemon-reload
+systemctl reset-failed 'it-digest-*' 2>/dev/null || true
 if id it-digest &>/dev/null; then
   userdel it-digest
   echo "removed user:  it-digest"
@@ -64,12 +75,13 @@ if getent group it-digest >/dev/null; then
   groupdel it-digest 2>/dev/null || true
   echo "removed group: it-digest"
 fi
-rm -f /usr/local/bin/digest
-echo "binary + units + user gone. /etc/it-digest and /var/lib/it-digest preserved."
+rm -f /usr/local/bin/digest /usr/local/bin/digest.prev /usr/local/bin/digest.failed \
+      /usr/local/bin/digest.new /usr/local/bin/it-digest-backup
+echo "binaries + units + user gone. /etc/it-digest, /var/lib/it-digest and /var/backups/it-digest preserved."
 REMOTE
 
 cat <<EOF
 
-To fully purge (destroys config + DB):
-  ssh "$HOST" 'rm -rf /etc/it-digest /var/lib/it-digest'
+To fully purge (destroys config, DB and backups):
+  ssh "$HOST" 'rm -rf /etc/it-digest /var/lib/it-digest /var/backups/it-digest'
 EOF
