@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Changed
+
+- Planned work is now tracked in the
+  [it-digest-bot Development](https://github.com/users/olegiv/projects/6)
+  GitHub Project, with one milestone per release. The README roadmap and
+  contributing notes point at it, and `AGENTS.md` and `CLAUDE.md` describe
+  how issues, pull requests and the Project status fit together.
+
 ### Fixed
 
 - `make deploy` no longer leaves systemd asking for a reload. It synced

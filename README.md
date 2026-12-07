@@ -254,10 +254,19 @@ Secrets come from the environment only (never the TOML):
 
 ## Roadmap
 
-- [x] **Phase 1** — Release watchers (Claude Code via npm/GitHub, Go via go.dev, PHP via php.net, PHP security advisories via the GitHub API, Drupal security advisories via drupal.org RSS, iOS/macOS via the Apple Developer releases RSS → Telegram).
-- [x] **Phase 2** — Daily AI digest (RSS aggregation → Claude summarization → Telegram).
+Development priorities and progress are tracked in [it-digest-bot Development](https://github.com/users/olegiv/projects/6), with Board and Roadmap views. Planned work is grouped by release:
 
-Both phases are fully implemented. The `daily` command fetches all configured feeds in parallel, dedupes against `articles_seen`, sends the 24h window to Claude via `POST /v1/messages` for ranking/summarization, renders a MarkdownV2 post grouped by source, and splits into chunks under Telegram's 4096-byte cap if needed.
+- [v0.6.0](https://github.com/olegiv/it-digest-bot/milestone/1): a config list that switches watch sources off.
+- [v0.7.0](https://github.com/olegiv/it-digest-bot/milestone/2): Codex CLI and Gemini CLI releases.
+- [v0.8.0](https://github.com/olegiv/it-digest-bot/milestone/3): SuiteCRM, Kotlin, Drupal core, Xcode and Swift releases.
+- [v0.9.0](https://github.com/olegiv/it-digest-bot/milestone/4): Go build-tool releases (golangci-lint, gofumpt, govulncheck).
+
+No milestone has a due date.
+
+Already shipped:
+
+- Release watchers: Claude Code (npm and GitHub), Go (go.dev), PHP (php.net), PHP security advisories (GitHub API), Drupal security advisories (drupal.org RSS), iOS and macOS (Apple Developer releases RSS), and opt-in Ubuntu and Debian security advisories.
+- Daily AI digest: the `daily` command fetches all configured feeds in parallel, dedupes against `articles_seen`, sends the 24h window to Claude via `POST /v1/messages` for ranking and summaries, renders a MarkdownV2 post grouped by source, and splits it into chunks under Telegram's 4096-byte cap if needed.
 
 See [CHANGELOG.md](./CHANGELOG.md) for release notes.
 
@@ -320,6 +329,8 @@ Test coverage targets (spec): ≥ 70% on `internal/claudecode`, `internal/telegr
 | version           | ~100%    |
 
 ## Contributing
+
+Check [it-digest-bot Development](https://github.com/users/olegiv/projects/6) and existing issues before proposing work. Reuse an issue when it already covers your change; otherwise open an issue describing the problem and expected result. Link the pull request to its issue: `Closes #123` when it completes the issue, `Refs #123` for partial work. The [release milestones](https://github.com/olegiv/it-digest-bot/milestones) show planned release scope.
 
 PRs welcome. Before opening one:
 
