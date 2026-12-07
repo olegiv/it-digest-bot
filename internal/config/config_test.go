@@ -392,10 +392,11 @@ func TestLoadWatchExclude(t *testing.T) {
 	}
 }
 
-// TestLoadLeavesExcludeChecksToWatch pins that Load accepts a malformed
-// exclusion list: only `digest watch` and `digest config-check` validate it,
-// so it can never stop `digest daily` or the failure alert (`digest notify`),
-// which load the same file.
+// TestLoadLeavesExcludeChecksToWatch pins that Load accepts wrong IDs in
+// the exclusion list: only `digest watch` and `digest config-check` validate
+// them, so they cannot stop `digest daily`. A value that is not a list of
+// strings is still a TOML error here; TestLoadAlertIgnoresOtherSections
+// covers why that cannot stop the failure alert.
 func TestLoadLeavesExcludeChecksToWatch(t *testing.T) {
 	t.Setenv(EnvTelegramBotToken, "tg-stub")
 	cfg, err := Load(writeConfig(t, validTOML+"\n[watch]\nexclude = [\"php\", \"php\", \"  \", \"pyhton\"]\n"))
@@ -418,5 +419,69 @@ func TestLoadRejectsUnknownWatchKey(t *testing.T) {
 	_, err := Load(writeConfig(t, validTOML+"\n[watch]\ndisabled = [\"php\"]\n"))
 	if err == nil || !strings.Contains(err.Error(), "watch.disabled") {
 		t.Fatalf("err = %v, want unknown key watch.disabled", err)
+	}
+}
+
+// TestLoadAlertIgnoresOtherSections pins that `digest notify` can load a
+// config that Load rejects, as long as [telegram] and [log] are usable.
+func TestLoadAlertIgnoresOtherSections(t *testing.T) {
+	t.Setenv(EnvTelegramBotToken, "tg-stub")
+	broken := validTOML + `
+[watch]
+exclude = "php-security"
+exlude = ["go"]
+
+[bogus]
+key = 1
+`
+	path := writeConfig(t, broken)
+	if _, err := Load(path); err == nil {
+		t.Fatal("Load accepted the broken config; the test needs one it rejects")
+	}
+	cfg, err := LoadAlert(path)
+	if err != nil {
+		t.Fatalf("LoadAlert: %v", err)
+	}
+	if cfg.Telegram.Channel != "@test_channel" || cfg.Telegram.BotToken != "tg-stub" || cfg.Log.Level != "info" {
+		t.Errorf("LoadAlert = %+v", cfg)
+	}
+}
+
+func TestLoadAlertRejects(t *testing.T) {
+	for name, tc := range map[string]struct {
+		toml, token, want string
+	}{
+		"no token":         {"[telegram]\nchannel = \"@c\"\n", "", EnvTelegramBotToken + " env var is required"},
+		"no chat":          {"[telegram]\n", "tg-stub", "telegram.channel or telegram.admin_chat is required"},
+		"bad telegram":     {"[telegram]\nchannel = 1\n", "tg-stub", "parse config"},
+		"not TOML at all":  {"[telegram\n", "tg-stub", "parse config"},
+		"admin chat alone": {"[telegram]\nadmin_chat = \"@a\"\n", "tg-stub", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(EnvTelegramBotToken, tc.token)
+			_, err := LoadAlert(writeConfig(t, tc.toml))
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("err = %v, want none", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestLoadRejectsUpperCaseKeys: the decoder matches keys regardless of case
+// and picks a random winner between two spellings, so only lower case is
+// accepted.
+func TestLoadRejectsUpperCaseKeys(t *testing.T) {
+	t.Setenv(EnvTelegramBotToken, "tg-stub")
+	for _, extra := range []string{
+		"\n[watch]\nexclude = [\"go\"]\nEXCLUDE = [\"php\"]\n",
+		"\n[Watch]\nexclude = [\"go\"]\n",
+	} {
+		_, err := Load(writeConfig(t, validTOML+extra))
+		if err == nil || !strings.Contains(err.Error(), "must be lower case") {
+			t.Errorf("%q: err = %v, want a lower-case error", extra, err)
+		}
 	}
 }

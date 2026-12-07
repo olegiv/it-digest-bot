@@ -89,20 +89,21 @@ func newWatchCmd(flags *rootFlags) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false,
 		"fetch every release source that runs (not excluded; distro sources only with a package list) "+
-			"and render messages to stdout, but don't post or touch the DB")
+			"and render messages to stdout, but don't post or write to the DB")
 	return cmd
 }
 
 // Source IDs with no exported constant in their package. The other IDs are
-// the packages' PackageKey constants, which equal their sources' Name().
+// the packages' PackageKey constants, and for Apple the
+// Platform.PackageKey() method, which equal their sources' Name().
 const (
 	claudeCodeID     = "claude-code"
 	ubuntuSecurityID = "ubuntu-security"
 	debianSecurityID = "debian-security"
 )
 
-// Limits on the `[watch] exclude` list. Nine IDs exist today; the bounds
-// keep a pasted blob out of error messages.
+// Limits on the `[watch] exclude` list, far above the number of sources;
+// they keep a pasted blob out of error messages.
 const (
 	maxExcludedSources = 64
 	maxSourceIDBytes   = 64
@@ -114,10 +115,12 @@ const (
 type sourceBuilder func(cfg *config.Config, h *httpx.Client, log *slog.Logger) releasewatch.Source
 
 // watchSourceDef is one `digest watch` source: its ID, as used in
-// `[watch] exclude`, and its builder.
+// `[watch] exclude`, its builder, and whether it posts security advisories
+// (excluding one of those is logged at Warn, not Info).
 type watchSourceDef struct {
-	name  string
-	build sourceBuilder
+	name     string
+	build    sourceBuilder
+	security bool
 }
 
 // watchSourceDefs is the one ordered list of watch sources: it sets the run
@@ -128,18 +131,18 @@ type watchSourceDef struct {
 // README lists.
 func watchSourceDefs() []watchSourceDef {
 	defs := []watchSourceDef{
-		{claudeCodeID, claudeCodeSource},
-		{gorelease.PackageKey, goReleaseSource},
-		{phprelease.PackageKey, phpReleaseSource},
-		{phpsec.PackageKey, phpSecuritySource},
-		{drupalsec.PackageKey, drupalSecuritySource},
+		{name: claudeCodeID, build: claudeCodeSource},
+		{name: gorelease.PackageKey, build: goReleaseSource},
+		{name: phprelease.PackageKey, build: phpReleaseSource},
+		{name: phpsec.PackageKey, build: phpSecuritySource, security: true},
+		{name: drupalsec.PackageKey, build: drupalSecuritySource, security: true},
 	}
 	for _, p := range applerelease.Platforms {
-		defs = append(defs, watchSourceDef{p.PackageKey(), appleReleaseSource(p)})
+		defs = append(defs, watchSourceDef{name: p.PackageKey(), build: appleReleaseSource(p)})
 	}
 	return append(defs,
-		watchSourceDef{ubuntuSecurityID, ubuntuSecuritySource},
-		watchSourceDef{debianSecurityID, debianSecuritySource},
+		watchSourceDef{name: ubuntuSecurityID, build: ubuntuSecuritySource, security: true},
+		watchSourceDef{name: debianSecurityID, build: debianSecuritySource, security: true},
 	)
 }
 
@@ -153,13 +156,13 @@ func watchSourceNames() []string {
 	return names
 }
 
-// validateExcludedSources checks the `[watch] exclude` list: no empty,
-// over-long or repeated entry, and every entry an existing source ID, so a
-// typo cannot leave the intended source running. The distro sources are
-// valid IDs even without a package list. Only `digest watch` and
-// `digest config-check` call it (config.Load only trims the list), so a bad
-// list fails the hourly run and its failure alert still goes out. An
-// over-long entry is not quoted back.
+// validateExcludedSources checks the `[watch] exclude` list: at most 64
+// entries, none empty, over-long or repeated, and every entry an existing
+// source ID, so a typo cannot leave the intended source running. The distro
+// sources are valid IDs even without a package list. Only `digest watch`
+// and `digest config-check` call it (config.Load only trims the list), so a
+// wrong ID fails those two alone. An over-long entry is not quoted back, and
+// the others are quoted in ASCII so a look-alike character shows up.
 func validateExcludedSources(exclude []string) error {
 	if len(exclude) > maxExcludedSources {
 		return fmt.Errorf("watch.exclude lists %d sources (max %d)", len(exclude), maxExcludedSources)
@@ -174,9 +177,9 @@ func validateExcludedSources(exclude []string) error {
 		case len(name) > maxSourceIDBytes:
 			problems = append(problems, fmt.Sprintf("entry %d is longer than %d bytes", i+1, maxSourceIDBytes))
 		case seen[name]:
-			problems = append(problems, fmt.Sprintf("%q is listed twice", name))
+			problems = append(problems, fmt.Sprintf("%+q is listed twice", name))
 		case !slices.Contains(known, name):
-			unknown = append(unknown, strconv.Quote(name))
+			unknown = append(unknown, strconv.QuoteToASCII(name))
 		}
 		seen[name] = true
 	}
@@ -197,7 +200,12 @@ func watchSources(cfg *config.Config, h *httpx.Client, log *slog.Logger) []relea
 	var sources []releasewatch.Source
 	for _, d := range watchSourceDefs() {
 		if cfg.Watch.Excluded(d.name) {
-			log.Info("watch source excluded", "source", d.name)
+			// Warn for a security source: its advisories silently stop.
+			if d.security {
+				log.Warn("watch source excluded", "source", d.name)
+			} else {
+				log.Info("watch source excluded", "source", d.name)
+			}
 			continue
 		}
 		if src := d.build(cfg, h, log); src != nil {

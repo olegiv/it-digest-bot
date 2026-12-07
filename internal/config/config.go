@@ -54,8 +54,10 @@ type DatabaseConfig struct {
 // list nothing is excluded; the Ubuntu and Debian sources still need their
 // package lists. Load only trims the entries. They are validated in
 // cmd/digest, by `digest watch` and `digest config-check` alone, because
-// config must not import the feed clients, and so that a bad list never
-// stops `digest daily` or the failure alert (`digest notify`).
+// config must not import the feed clients, and so that a wrong ID never
+// stops `digest daily`. A value that is not a list of strings is still a
+// TOML error in Load, like any other; the failure alert reads only
+// [telegram] and [log] (LoadAlert), so even that cannot stop it.
 type WatchConfig struct {
 	Exclude []string `toml:"exclude"`
 }
@@ -194,6 +196,16 @@ func Load(path string) (*Config, error) {
 		}
 		return nil, fmt.Errorf("unknown config keys: %s", strings.Join(keys, ", "))
 	}
+	// The TOML decoder matches keys to fields regardless of case, and with
+	// two spellings of one key (exclude and EXCLUDE) it picks one at random
+	// on each run. Every key here is lower case, so reject any other.
+	for _, k := range meta.Keys() {
+		for _, part := range k {
+			if part != strings.ToLower(part) {
+				return nil, fmt.Errorf("config key %+q must be lower case", k.String())
+			}
+		}
+	}
 
 	cfg.Telegram.BotToken = os.Getenv(EnvTelegramBotToken)
 	cfg.LLM.APIKey = os.Getenv(EnvAnthropicAPIKey)
@@ -230,6 +242,42 @@ func Load(path string) (*Config, error) {
 
 	if err := cfg.Validate(); err != nil {
 		return nil, err
+	}
+	return cfg, nil
+}
+
+// AlertConfig is the part of the config `digest notify` needs to post a
+// failure alert.
+type AlertConfig struct {
+	Telegram TelegramConfig `toml:"telegram"`
+	Log      LogConfig      `toml:"log"`
+}
+
+// LoadAlert reads only the [telegram] and [log] settings, plus the bot token
+// from the environment, for `digest notify`. Unlike Load it ignores every
+// other key and checks only what the alert needs, so a mistake elsewhere in
+// the file (perhaps the one that failed the unit) cannot also stop its
+// failure alert. The file must still be valid TOML, and [telegram] and
+// [log] must decode.
+func LoadAlert(path string) (*AlertConfig, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read config %s: %w", path, err)
+	}
+	cfg := &AlertConfig{}
+	if _, err := toml.Decode(string(b), cfg); err != nil {
+		return nil, fmt.Errorf("parse config %s: %w", path, err)
+	}
+	cfg.Telegram.BotToken = os.Getenv(EnvTelegramBotToken)
+	var errs []string
+	if cfg.Telegram.Channel == "" && cfg.Telegram.AdminChat == "" {
+		errs = append(errs, "telegram.channel or telegram.admin_chat is required")
+	}
+	if cfg.Telegram.BotToken == "" {
+		errs = append(errs, EnvTelegramBotToken+" env var is required")
+	}
+	if len(errs) > 0 {
+		return nil, errors.New("invalid alert config: " + strings.Join(errs, "; "))
 	}
 	return cfg, nil
 }

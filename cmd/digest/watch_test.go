@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -256,7 +257,12 @@ func TestWatchSourcesExcluded(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("excluded %s: sources = %v, want %v", name, got, want)
 		}
-		if line := `msg="watch source excluded" source=` + name; strings.Count(logs.String(), line) != 1 {
+		// A security source is logged at Warn: its advisories stop.
+		level := "INFO"
+		if strings.HasSuffix(name, "-security") {
+			level = "WARN"
+		}
+		if line := `level=` + level + ` msg="watch source excluded" source=` + name; strings.Count(logs.String(), line) != 1 {
 			t.Errorf("excluded %s: want one %q log line, got:\n%s", name, line, logs.String())
 		}
 	}
@@ -271,7 +277,7 @@ func TestWatchSourcesExcluded(t *testing.T) {
 	if !slices.Equal(got, wantWatchSources[:7]) {
 		t.Errorf("sources = %v, want %v", got, wantWatchSources[:7])
 	}
-	if !strings.Contains(logs.String(), `msg="watch source excluded" source=ubuntu-security`) {
+	if !strings.Contains(logs.String(), `level=WARN msg="watch source excluded" source=ubuntu-security`) {
 		t.Errorf("no excluded log line:\n%s", logs.String())
 	}
 }
@@ -303,6 +309,9 @@ func TestValidateExcludedSources(t *testing.T) {
 		// as unknown or repeated.
 		"64 bytes":   {[]string{strings.Repeat("y", maxSourceIDBytes)}, `unknown source ID "` + strings.Repeat("y", maxSourceIDBytes) + `"`},
 		"64 entries": {tooMany[:maxExcludedSources], `"php" is listed twice`},
+		// A Cyrillic "о" is quoted in ASCII, so the error does not show
+		// two identical-looking IDs.
+		"look-alike": {[]string{"g\u043e"}, `unknown source ID "g\u043e"`},
 	} {
 		err := validateExcludedSources(tc.list)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -314,12 +323,46 @@ func TestValidateExcludedSources(t *testing.T) {
 	}
 }
 
-// keepDefaultLogger restores slog's default logger, which the watch command
-// replaces through loadConfigAndLogger.
+// keepDefaultLogger restores slog's default logger, which the commands
+// replace through loadConfigAndLogger, and the standard log package's
+// output, flags and prefix, which slog.SetDefault redirects and does not
+// put back.
 func keepDefaultLogger(t *testing.T) {
 	t.Helper()
 	prev := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	w, flags, prefix := log.Writer(), log.Flags(), log.Prefix()
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(w)
+		log.SetFlags(flags)
+		log.SetPrefix(prefix)
+	})
+}
+
+// captureStderr runs fn with os.Stderr redirected and returns what was
+// written there; the commands' loggers write to os.Stderr.
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stderr
+	os.Stderr = w
+	done := make(chan string)
+	go func() {
+		b, _ := io.ReadAll(r)
+		done <- string(b)
+	}()
+	defer func() {
+		os.Stderr = orig
+	}()
+	fn()
+	os.Stderr = orig
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return <-done
 }
 
 // runCmd runs a subcommand and returns its stdout and stderr. args is never
@@ -410,8 +453,9 @@ const (
 // TestWatchDryRunSkipsExcludedSource runs `digest watch --dry-run` against
 // local servers for every source with a URL override. An excluded source
 // must not request its upstream, the others must, and the dry run must
-// write nothing. claude-code and go have no URL override, so every subtest
-// excludes them; the network guard proves they are never contacted.
+// write nothing. claude-code and go have no URL override, so the first two
+// subtests exclude them and the network guard proves they are never
+// contacted; the last subtest leaves go running as a control for the guard.
 func TestWatchDryRunSkipsExcludedSource(t *testing.T) {
 	t.Setenv(config.EnvTelegramBotToken, "tg-stub")
 	t.Setenv(config.EnvGitHubToken, "")
@@ -498,12 +542,20 @@ feed_url = "` + servers[debianSecurityID].url + `"
 		if hosts := outside.list(); len(hosts) != 0 {
 			t.Errorf("requests left the machine: %v", hosts)
 		}
+		if n := outside.sends(); n != 0 {
+			t.Errorf("a dry run sent %d Telegram messages", n)
+		}
 	})
 
 	t.Run("every source excluded", func(t *testing.T) {
-		out, db, err := run(t, watchSourceNames()...)
+		var out, db string
+		var err error
+		logs := captureStderr(t, func() { out, db, err = run(t, watchSourceNames()...) })
 		if err != nil {
 			t.Errorf("watch --dry-run: %v", err)
+		}
+		if !strings.Contains(logs, `"level":"WARN","msg":"no watch source runs`) {
+			t.Errorf("no zero-source warning in the log:\n%s", logs)
 		}
 		for name, s := range servers {
 			if got := s.hits.Load(); got != 0 {
@@ -516,6 +568,9 @@ feed_url = "` + servers[debianSecurityID].url + `"
 		assertEmptyStore(t, db)
 		if hosts := outside.list(); len(hosts) != 0 {
 			t.Errorf("requests left the machine: %v", hosts)
+		}
+		if n := outside.sends(); n != 0 {
+			t.Errorf("a dry run sent %d Telegram messages", n)
 		}
 	})
 
@@ -533,78 +588,141 @@ feed_url = "` + servers[debianSecurityID].url + `"
 	})
 }
 
-// TestWatchExcludedSourceRecordsNothing runs `digest watch` for real (not a
-// dry run), with Telegram answered by the network guard, and checks that
-// only the sources that ran recorded anything: no releases_seen row exists
-// for an excluded source.
-func TestWatchExcludedSourceRecordsNothing(t *testing.T) {
+// TestWatchExcludeRealRuns runs `digest watch` for real (not a dry run),
+// with Telegram answered by the network guard, against one database twice.
+// The first run excludes six sources: only the three that ran may record
+// anything, in releases_seen and posts_log. The second run drops
+// php-security from the list: it resumes with its first-run notice, and
+// nothing that ran before is posted again.
+func TestWatchExcludeRealRuns(t *testing.T) {
 	t.Setenv(config.EnvTelegramBotToken, "tg-stub")
 	t.Setenv(config.EnvGitHubToken, "")
 	keepDefaultLogger(t)
 	outside := guardNetwork(t)
 
-	// The excluded sources get working local upstreams too, so a broken
-	// exclusion would record their rows and fail the check below.
+	// The excluded sources that have a URL override get working local
+	// upstreams too, so a broken exclusion would record their rows;
+	// claude-code and go would show up in the network guard instead.
 	excluded := []string{claudeCodeID, "go", "php-security", "drupal-security", "ios", "macos"}
-	cfgPath, db := writeTestConfig(t, excludeTOML(excluded...)+`
+	urls := `
 [php]
-releases_url = "`+countingServer(t, []byte(phpActiveJSON)).url+`"
-advisories_url = "`+countingServer(t, []byte(phpAdvisoriesJSON)).url+`"
+releases_url = "` + countingServer(t, []byte(phpActiveJSON)).url + `"
+advisories_url = "` + countingServer(t, []byte(phpAdvisoriesJSON)).url + `"
 
 [drupal_security]
-feed_url = "`+countingServer(t, []byte(drupalFeedXML)).url+`"
+feed_url = "` + countingServer(t, []byte(drupalFeedXML)).url + `"
 
 [apple_releases]
-feed_url = "`+countingServer(t, []byte(appleFeedXML)).url+`"
+feed_url = "` + countingServer(t, []byte(appleFeedXML)).url + `"
 
 [ubuntu_security]
 packages = ["nginx"]
-notices_url = "`+fixtureServer(t, "ubuntu-notices-noble.json")+`"
+notices_url = "` + fixtureServer(t, "ubuntu-notices-noble.json") + `"
 
 [debian_security]
 packages = ["nginx"]
-feed_url = "`+fixtureServer(t, "debian-dsa-long.rdf")+`"
-`)
-	// Not fatal: the checks below show what an exclusion bug recorded.
-	if _, _, err := runCmd(t, newWatchCmd(&rootFlags{configPath: cfgPath})); err != nil {
-		t.Errorf("watch: %v", err)
+feed_url = "` + fixtureServer(t, "debian-dsa-long.rdf") + `"
+`
+	cfgPath, db := writeTestConfig(t, excludeTOML(excluded...)+urls)
+	watch := func() {
+		t.Helper()
+		// Not fatal: the checks below show what an exclusion bug recorded.
+		if _, _, err := runCmd(t, newWatchCmd(&rootFlags{configPath: cfgPath})); err != nil {
+			t.Errorf("watch: %v", err)
+		}
 	}
-
-	ctx := context.Background()
-	st, err := store.Open(ctx, "file:"+db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = st.Close() }()
-	rows, err := st.DB().QueryContext(ctx, "SELECT DISTINCT package FROM releases_seen")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = rows.Close() }()
-	var recorded []string
-	for rows.Next() {
-		var pkg string
-		if err := rows.Scan(&pkg); err != nil {
+	query := func(q string) []string {
+		t.Helper()
+		ctx := context.Background()
+		st, err := store.Open(ctx, "file:"+db)
+		if err != nil {
 			t.Fatal(err)
 		}
-		recorded = append(recorded, pkg)
+		defer func() { _ = st.Close() }()
+		rows, err := st.DB().QueryContext(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		var out []string
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, v)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
+	recorded := func() []string {
+		t.Helper()
+		return query("SELECT DISTINCT package FROM releases_seen ORDER BY package")
 	}
-	if !slices.Contains(recorded, "php") {
-		t.Errorf("php ran but recorded nothing; packages = %v", recorded)
+	posted := func(pkg string) bool {
+		t.Helper()
+		for _, payload := range query("SELECT payload_json FROM posts_log") {
+			if strings.Contains(payload, `"package":"`+pkg+`"`) {
+				return true
+			}
+		}
+		return false
 	}
-	for _, pkg := range recorded {
-		if !slices.Contains([]string{"php", "usn-noble", "dsa"}, pkg) {
-			t.Errorf("releases_seen has rows for %q, which was excluded", pkg)
+
+	watch()
+	// The distro fixtures' nginx advisories are older than seven days, so
+	// they are recorded without a post.
+	if got, want := recorded(), []string{"dsa", "php", "usn-noble"}; !slices.Equal(got, want) {
+		t.Errorf("first run recorded %v, want %v", got, want)
+	}
+	if !posted("php") {
+		t.Error("the php seed notice is not in posts_log")
+	}
+	for _, id := range excluded {
+		if posted(id) {
+			t.Errorf("posts_log has a post for %q, which was excluded", id)
 		}
 	}
-	if outside.sends() == 0 {
-		t.Error("the php seed notice was not sent")
+	if n := outside.sends(); n != 1 {
+		t.Errorf("first run sent %d Telegram messages, want 1 (the php seed notice)", n)
+	}
+
+	// Resume php-security.
+	body, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed := slices.DeleteFunc(slices.Clone(excluded), func(id string) bool { return id == "php-security" })
+	writeFile(t, cfgPath, strings.Replace(string(body), excludeTOML(excluded...), excludeTOML(resumed...), 1))
+	watch()
+	if got, want := recorded(), []string{"dsa", "php", "php-security", "usn-noble"}; !slices.Equal(got, want) {
+		t.Errorf("second run recorded %v, want %v", got, want)
+	}
+	if !posted("php-security") {
+		t.Error("the php-security seed notice is not in posts_log")
+	}
+	if n := outside.sends(); n != 2 {
+		t.Errorf("Telegram messages after the second run = %d, want 2 (one new seed notice)", n)
 	}
 	if hosts := outside.list(); len(hosts) != 0 {
 		t.Errorf("requests left the machine: %v", hosts)
+	}
+}
+
+// TestClaudeCodeSourceWiring checks that the Claude Code source takes its
+// package and repository from config, not from defaults.
+func TestClaudeCodeSourceWiring(t *testing.T) {
+	t.Parallel()
+	cfg := config.Config{ClaudeCode: config.ClaudeCodeConfig{NPMPackage: "@example/cli", GitHubRepo: "example/cli"}}
+	log := slog.New(slog.DiscardHandler)
+	src, ok := claudeCodeSource(&cfg, httpx.New(), log).(*claudecode.Source)
+	if !ok {
+		t.Fatalf("claudeCodeSource built %T", src)
+	}
+	if src.Package != "@example/cli" || src.GitHubRepo != "example/cli" || src.NPM == nil || src.GitHub == nil || src.Logger != log {
+		t.Errorf("claude-code source = %+v", src)
 	}
 }
 
@@ -612,7 +730,10 @@ feed_url = "`+fixtureServer(t, "debian-dsa-long.rdf")+`"
 // fails the run before the database is opened.
 func TestWatchRejectsUnknownSource(t *testing.T) {
 	t.Setenv(config.EnvTelegramBotToken, "tg-stub")
+	t.Setenv(config.EnvGitHubToken, "")
 	keepDefaultLogger(t)
+	// If validation regressed, the run would fetch the real upstreams.
+	outside := guardNetwork(t)
 	cfgPath, db := writeTestConfig(t, excludeTOML("pyhton"))
 	_, _, err := runCmd(t, newWatchCmd(&rootFlags{configPath: cfgPath}), "--dry-run")
 	if err == nil || !strings.Contains(err.Error(), `unknown source ID "pyhton"`) {
@@ -620,6 +741,9 @@ func TestWatchRejectsUnknownSource(t *testing.T) {
 	}
 	if _, statErr := os.Stat(db); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Errorf("database file exists after a rejected config (stat: %v)", statErr)
+	}
+	if hosts, n := outside.list(), outside.sends(); len(hosts) != 0 || n != 0 {
+		t.Errorf("a rejected config still made requests: hosts %v, Telegram sends %d", hosts, n)
 	}
 }
 

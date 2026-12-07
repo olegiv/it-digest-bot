@@ -23,9 +23,9 @@ path = "/var/lib/it-digest/state.db"
 # (it fetches, posts and records nothing). Without the list nothing is
 # excluded. The IDs below are every source, in run order; uncomment one to
 # exclude it. Ubuntu and Debian also need their package lists below to run.
-# An unknown ID fails `digest watch` and `digest config-check`. Remove the
-# whole [watch] section, header included, before rolling back to v0.5.0 or
-# older, which reject it.
+# An unknown ID fails `digest watch` and `digest config-check`. A build
+# without [watch] support (v0.5.0 or older) rejects the whole section,
+# header included; `make rollback` checks for this before swapping.
 [watch]
 exclude = [
   # "claude-code",
