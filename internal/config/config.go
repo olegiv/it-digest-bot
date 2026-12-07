@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -25,6 +26,7 @@ const (
 type Config struct {
 	Telegram       TelegramConfig       `toml:"telegram"`
 	Database       DatabaseConfig       `toml:"database"`
+	Watch          WatchConfig          `toml:"watch"`
 	ClaudeCode     ClaudeCodeConfig     `toml:"claudecode"`
 	DrupalSecurity DrupalSecurityConfig `toml:"drupal_security"`
 	AppleReleases  AppleReleasesConfig  `toml:"apple_releases"`
@@ -47,6 +49,22 @@ type DatabaseConfig struct {
 	Path string `toml:"path"`
 }
 
+// WatchConfig tunes `digest watch` as a whole. Exclude is an exclusion
+// list: a source named in it is skipped (e.g. "php-security"). Without the
+// list nothing is excluded; the Ubuntu and Debian sources still need their
+// package lists. Load only trims the entries. They are validated in
+// cmd/digest, by `digest watch` and `digest config-check` alone, because
+// config must not import the feed clients, and so that a bad list never
+// stops `digest daily` or the failure alert (`digest notify`).
+type WatchConfig struct {
+	Exclude []string `toml:"exclude"`
+}
+
+// Excluded reports whether the exclusion list names the source.
+func (w WatchConfig) Excluded(name string) bool {
+	return slices.Contains(w.Exclude, name)
+}
+
 type ClaudeCodeConfig struct {
 	NPMPackage  string `toml:"npm_package"`
 	GitHubRepo  string `toml:"github_repo"`
@@ -54,29 +72,32 @@ type ClaudeCodeConfig struct {
 }
 
 // DrupalSecurityConfig tunes the drupal.org security advisory source of
-// `digest watch`. The source is always on; the only setting overrides the
-// feed URL (empty = the combined core+contrib+PSA feed built into the
-// source). Plain http is accepted only for localhost or a loopback address,
-// so a fixture can be served locally for testing; credentials, query strings
-// and fragments are rejected (see validateFeedURL).
+// `digest watch`. The source is on by default (`[watch] exclude` can skip
+// it); the only setting overrides the feed URL (empty = the combined
+// core+contrib+PSA feed built into the source). Plain http is accepted only
+// for localhost or a loopback address, so a fixture can be served locally
+// for testing; credentials, query strings and fragments are rejected (see
+// validateFeedURL).
 type DrupalSecurityConfig struct {
 	FeedURL string `toml:"feed_url"`
 }
 
-// AppleReleasesConfig tunes the stable iOS/macOS release source of
-// `digest watch`. The source is always on; the only setting overrides the
-// Apple Developer releases feed URL (empty = the built-in default), with the
-// same rules as DrupalSecurityConfig.FeedURL.
+// AppleReleasesConfig tunes the stable iOS/macOS release sources of
+// `digest watch`. They are on by default (`[watch] exclude` can skip them);
+// the only setting overrides the Apple Developer releases feed URL (empty =
+// the built-in default), with the same rules as
+// DrupalSecurityConfig.FeedURL.
 type AppleReleasesConfig struct {
 	FeedURL string `toml:"feed_url"`
 }
 
 // PHPConfig tunes the PHP release and PHP security advisory sources of
-// `digest watch`. Both sources are always on; the settings only override the
-// php.net active-branches endpoint and the GitHub php/php-src security
-// advisories endpoint (empty = the built-in defaults), with the same rules
-// as DrupalSecurityConfig.FeedURL. GITHUB_TOKEN is sent to the advisories
-// endpoint only when it is https://api.github.com.
+// `digest watch`. Both sources are on by default (`[watch] exclude` can skip
+// them); the settings only override the php.net active-branches endpoint and
+// the GitHub php/php-src security advisories endpoint (empty = the built-in
+// defaults), with the same rules as DrupalSecurityConfig.FeedURL.
+// GITHUB_TOKEN is sent to the advisories endpoint only when it is
+// https://api.github.com.
 type PHPConfig struct {
 	ReleasesURL   string `toml:"releases_url"`
 	AdvisoriesURL string `toml:"advisories_url"`
@@ -97,10 +118,12 @@ type UbuntuSecurityConfig struct {
 // DefaultUbuntuRelease is Ubuntu 24.04 LTS (pkgname.DefaultUbuntuRelease).
 const DefaultUbuntuRelease = pkgname.DefaultUbuntuRelease
 
-// Enabled reports whether the Ubuntu source runs: only with a package list.
+// Enabled reports whether the Ubuntu source is configured, i.e. has a
+// package list. `[watch] exclude` can still skip it.
 func (c UbuntuSecurityConfig) Enabled() bool { return len(c.Packages) > 0 }
 
-// Enabled reports whether the Debian source runs: only with a package list.
+// Enabled reports whether the Debian source is configured, i.e. has a
+// package list. `[watch] exclude` can still skip it.
 func (c DebianSecurityConfig) Enabled() bool { return len(c.Packages) > 0 }
 
 // DebianSecurityConfig enables Debian Security Advisory alerts in
@@ -195,6 +218,11 @@ func Load(path string) (*Config, error) {
 	cfg.UbuntuSecurity.Packages = trimList(cfg.UbuntuSecurity.Packages)
 	cfg.DebianSecurity.FeedURL = strings.TrimSpace(cfg.DebianSecurity.FeedURL)
 	cfg.DebianSecurity.Packages = trimList(cfg.DebianSecurity.Packages)
+	// Trim each name but keep empty entries, so `digest watch` and
+	// `digest config-check` report them instead of dropping them silently.
+	for i, name := range cfg.Watch.Exclude {
+		cfg.Watch.Exclude[i] = strings.TrimSpace(name)
+	}
 
 	if cfg.Digest.MaxPerSource == 0 {
 		cfg.Digest.MaxPerSource = DefaultMaxPerSource

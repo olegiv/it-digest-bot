@@ -138,7 +138,7 @@ Once the server is bootstrapped, five ops helpers live in `deploy/` and are also
 | Makefile | Script | What it does |
 |---|---|---|
 | `make deploy` | `deploy/deploy.sh` | Run race tests (skip with `SKIP_TESTS=1`), build + scp `bin/digest-linux-amd64` to `/usr/local/bin/digest` (preserving the previous binary as `.prev`). Then rsync `deploy/systemd/` to `/etc/systemd/system/` — if any unit changed, `daemon-reload`; if any timer changed, restart it so the new schedule takes effect. Next timer fire uses the new binary and units. |
-| `make rollback` | `deploy/rollback.sh` | Swap `digest` ↔ `digest.prev` to revert a bad deploy. The failed binary is kept as `digest.failed` for inspection. |
+| `make rollback` | `deploy/rollback.sh` | Swap `digest` ↔ `digest.prev` to revert a bad deploy. The failed binary is kept as `digest.failed` for inspection. Only the binary changes: remove a `[watch]` section from `config.toml` before rolling back to v0.5.0 or older, which reject it. |
 | `make backup` | `deploy/backup.sh` | `sqlite3 .backup` snapshot of `/var/lib/it-digest/state.db` → local `backups/state-<UTC-stamp>.db`. Requires `sqlite3` on the server. |
 | `make status` | `deploy/status.sh` | `systemctl list-timers` + binary version + last 20 journal lines for both services. |
 | `make dry-watch` | `deploy/dry-run.sh watch` | Run `digest watch --dry-run` on the server with the real env file loaded (no post, no DB write). |
@@ -177,8 +177,9 @@ All non-secret settings live in `config.toml`. See [`config.example.toml`](./con
 | `[telegram]`      | `channel`      | yes      | —                        | e.g. `@your_channel` |
 | `[telegram]`      | `admin_chat`   | no       | (falls back to `channel`) | Destination for OnFailure alerts. Set it to a private chat: alerts that fall back to the public channel omit the hostname, and `config-check` warns |
 | `[database]`      | `path`         | yes      | —                        | SQLite file path |
-| `[claudecode]`    | `npm_package`  | yes      | `@anthropic-ai/claude-code` | |
-| `[claudecode]`    | `github_repo`  | yes      | `anthropics/claude-code` | |
+| `[watch]`         | `exclude`      | no       | `[]` (nothing excluded)  | Exclusion list: watch source IDs to skip (`claude-code`, `go`, `php`, `php-security`, `drupal-security`, `ios`, `macos`, `ubuntu-security`, `debian-security`); an unknown ID is an error |
+| `[claudecode]`    | `npm_package`  | yes      | `@anthropic-ai/claude-code` | Required even when `claude-code` is in `[watch] exclude` |
+| `[claudecode]`    | `github_repo`  | yes      | `anthropics/claude-code` | Required even when `claude-code` is in `[watch] exclude` |
 | `[drupal_security]` | `feed_url`   | no       | `https://www.drupal.org/security/all/rss.xml` | Override only; `https`, or `http` for `localhost`/loopback fixtures; no credentials, query string or fragment |
 | `[apple_releases]` | `feed_url`    | no       | `https://developer.apple.com/news/releases/rss/releases.rss` | Override only; same rules as `drupal_security.feed_url` |
 | `[php]`           | `releases_url` | no       | `https://www.php.net/releases/active.php` | Override only; same rules as `drupal_security.feed_url` |
@@ -195,7 +196,18 @@ All non-secret settings live in `config.toml`. See [`config.example.toml`](./con
 | `[log]`           | `format`       | no       | `json`                   | `json` / `text` |
 | `[[feed]]`        | `name`, `url`  | phase 2  | —                        | One block per feed |
 
-Go release monitoring has no TOML settings; `digest watch` reads official stable releases from `https://go.dev/dl/?mode=json`.
+`[watch] exclude` is an exclusion list: a `digest watch` source whose ID is in it is skipped. Without the list nothing is excluded, so existing configs need no change. The IDs, in run order, are `claude-code`, `go`, `php`, `php-security`, `drupal-security`, `ios`, `macos`, `ubuntu-security` and `debian-security`; `config.example.toml` shows them all inside the list, each on its own commented line, so uncommenting one excludes that source. For example, to skip PHP security advisories and Go releases:
+
+```toml
+[watch]
+exclude = ["php-security", "go"]
+```
+
+Ubuntu and Debian still run only with their package lists. An excluded source fetches, posts and records nothing, and each run logs one Info line, `watch source excluded`, for it. Removing it from the list resumes it from what `releases_seen` holds: it posts the unseen items its upstream lists now, at most ten posts per run across all sources, with the rest on later runs (distro advisories older than seven days are recorded without a post). Releases that came and went while it was excluded are not posted. Only a source with no history differs: `php`, `php-security`, `drupal-security`, `ios` and `macos` then record the current items as a baseline and post one notice instead.
+
+`digest watch` and `digest config-check` check the list: an unknown, empty or repeated ID makes them exit with an error that names it, so a typo cannot leave a source running. The other commands ignore the list, so a mistake in it never stops `digest daily` or the failure alert. `digest config-check` prints the list and the sources that will run, marks the settings of excluded sources, and warns when none would; `digest watch` logs the same warning and still exits 0. The `[claudecode]` keys stay required even when `claude-code` is excluded. Releases up to v0.5.0 reject the `[watch]` section, header included, so remove it before rolling back to one of them.
+
+Go release monitoring has no settings of its own; `digest watch` reads official stable releases from `https://go.dev/dl/?mode=json`.
 
 For `claude-sonnet-5-5`, the daily digest requests schema-constrained JSON
 with `thinking.type = "between_tools"` and medium effort, avoiding up-front
@@ -204,7 +216,7 @@ Sonnet 4.6 and previously configured models retain the forced-tool request
 path, so switching back to the previous model remains supported. Model,
 request duration, and API token usage are logged without candidate content.
 
-Drupal security monitoring is always on as well. `digest watch` reads the combined drupal.org security feed (core, contributed projects and public service announcements) and posts one message per advisory that is not yet in `releases_seen`, oldest first, with risk level, vulnerability type, affected versions, CVEs and the upgrade path. On its very first run against a database the feed's current items (50 at the time of writing) are recorded as the baseline and a single "now tracked" notice is posted instead of one announcement each.
+Drupal security monitoring is on by default as well. `digest watch` reads the combined drupal.org security feed (core, contributed projects and public service announcements) and posts one message per advisory that is not yet in `releases_seen`, oldest first, with risk level, vulnerability type, affected versions, CVEs and the upgrade path. On its very first run against a database the feed's current items (50 at the time of writing) are recorded as the baseline and a single "now tracked" notice is posted instead of one announcement each.
 
 Drupal feed HTTP 404 responses get up to three attempts, with waits of 10 and
 30 seconds, adding up to 40 seconds of retry delay plus request time. Each
@@ -221,9 +233,9 @@ hostile upstream cannot stall the run. As a backstop, `it-digest-watch.service`
 sets `TimeoutStartSec=10min`: a run that still hangs is stopped and marked
 failed, which sends the usual failure alert.
 
-Stable iOS and macOS releases are always tracked too. `digest watch` reads the Apple Developer releases feed and keeps only titles of the exact form `iOS 27.0.1 (24A446)` / `macOS Tahoe 26.1 (25B78)`; betas, RCs, iPadOS/watchOS/tvOS/visionOS and Xcode are ignored. Each new version (deduplicated per platform under `releases_seen` package `ios` / `macos`) is posted with its build number, release-notes link and Apple's security-content index. Updates to an older major branch (e.g. iOS 18.7.10 while iOS 27 is current) are posted too, marked as an older-branch update. As with Drupal, each platform's first run records the feed's current releases as the baseline and posts a single "now tracked" notice.
+Stable iOS and macOS releases are tracked by default too. `digest watch` reads the Apple Developer releases feed and keeps only titles of the exact form `iOS 27.0.1 (24A446)` / `macOS Tahoe 26.1 (25B78)`; betas, RCs, iPadOS/watchOS/tvOS/visionOS and Xcode are ignored. Each new version (deduplicated per platform under `releases_seen` package `ios` / `macos`) is posted with its build number, release-notes link and Apple's security-content index. Updates to an older major branch (e.g. iOS 18.7.10 while iOS 27 is current) are posted too, marked as an older-branch update. As with Drupal, each platform's first run records the feed's current releases as the baseline and posts a single "now tracked" notice.
 
-PHP is tracked by two always-on sources that run in the same hourly `digest watch` pass as Go:
+PHP is tracked by two sources, on by default, that run in the same hourly `digest watch` pass as Go:
 
 - **Releases** (`releases_seen` package `php`): php.net's `releases/active.php` lists the latest release of every supported branch. Each new branch tip is posted with its branch status (first release of a new branch, current branch, or older branch), the release date, and links to the announcement, ChangeLog and downloads. Releases php.net tags as `security` are marked as security releases. A coordinated multi-branch release is posted oldest branch first.
 - **Security advisories** (`releases_seen` package `php-security`, keyed by GHSA ID): the PHP project publishes its advisories as GitHub security advisories on `php/php-src`. Each new published, non-withdrawn advisory is posted with severity and CVSS score, CVE, CWE, affected and fixed versions, and the first paragraph of the description; `scheme://…` and `www.…` links in the summary and excerpt are removed except https links to php.net and github.com/php/…, since Telegram would auto-link them; bare domains (`example.com`) are not removed. One unauthenticated request per hour fits GitHub's 60 requests/hour limit; `GITHUB_TOKEN` raises it. An empty advisory list from GitHub fails the run (php-src always has advisories), so the first-run baseline is only taken from a real list.
@@ -257,16 +269,17 @@ Secrets come from the environment only (never the TOML):
 Development priorities and progress are tracked in [it-digest-bot Development](https://github.com/users/olegiv/projects/6), with Board and Roadmap views. Planned work is grouped by release:
 
 - [v0.6.0](https://github.com/olegiv/it-digest-bot/milestone/1): a config list that switches watch sources off.
-- [v0.7.0](https://github.com/olegiv/it-digest-bot/milestone/2): Codex CLI and Gemini CLI releases.
-- [v0.8.0](https://github.com/olegiv/it-digest-bot/milestone/3): SuiteCRM, Kotlin, Drupal core, Xcode and Swift releases.
-- [v0.9.0](https://github.com/olegiv/it-digest-bot/milestone/4): Go build-tool releases (golangci-lint, gofumpt, govulncheck).
+- [v0.7.0](https://github.com/olegiv/it-digest-bot/milestone/2): Codex CLI and Gemini CLI releases, with the Claude Code watcher fixes they need.
+- [v0.8.0](https://github.com/olegiv/it-digest-bot/milestone/3): Kotlin, Drupal core, Xcode and Swift releases.
+- [v0.9.0](https://github.com/olegiv/it-digest-bot/milestone/4): Go build-tool releases (golangci-lint, gofumpt, govulncheck) and the pinned-version update.
+- Unscheduled: SuiteCRM releases ([#32](https://github.com/olegiv/it-digest-bot/issues/32)), with no milestone until its scope is agreed.
 
 No milestone has a due date.
 
 Already shipped:
 
 - Release watchers: Claude Code (npm and GitHub), Go (go.dev), PHP (php.net), PHP security advisories (GitHub API), Drupal security advisories (drupal.org RSS), iOS and macOS (Apple Developer releases RSS), and opt-in Ubuntu and Debian security advisories.
-- Daily AI digest: the `daily` command fetches all configured feeds in parallel, dedupes against `articles_seen`, sends the 24h window to Claude via `POST /v1/messages` for ranking and summaries, renders a MarkdownV2 post grouped by source, and splits it into chunks under Telegram's 4096-byte cap if needed.
+- Daily AI digest: the `daily` command fetches all configured feeds in parallel, dedupes against `articles_seen`, sends the new articles from the lookback window (48 hours by default) to Claude via `POST /v1/messages` for ranking and summaries, renders a MarkdownV2 post grouped by source, and splits it into chunks under Telegram's 4096-byte cap if needed.
 
 See [CHANGELOG.md](./CHANGELOG.md) for release notes.
 

@@ -19,13 +19,33 @@ admin_chat = "@your_admin_chat"
 [database]
 path = "/var/lib/it-digest/state.db"
 
+# Exclusion list for `digest watch`: a source whose ID is listed is skipped
+# (it fetches, posts and records nothing). Without the list nothing is
+# excluded. The IDs below are every source, in run order; uncomment one to
+# exclude it. Ubuntu and Debian also need their package lists below to run.
+# An unknown ID fails `digest watch` and `digest config-check`. Remove the
+# whole [watch] section, header included, before rolling back to v0.5.0 or
+# older, which reject it.
+[watch]
+exclude = [
+  # "claude-code",
+  # "go",
+  # "php",
+  # "php-security",
+  # "drupal-security",
+  # "ios",
+  # "macos",
+  # "ubuntu-security",
+  # "debian-security",
+]
+
 [claudecode]
 npm_package = "@anthropic-ai/claude-code"
 github_repo = "anthropics/claude-code"
 
 # Drupal security advisories (core, contributed projects, PSAs) are posted
-# by `digest watch` as they appear on drupal.org. The source is always on
-# and needs no settings; feed_url only overrides the combined feed
+# by `digest watch` as they appear on drupal.org. The source is on by
+# default and needs no settings; feed_url only overrides the combined feed
 # (https://www.drupal.org/security/all/rss.xml), e.g. to point at a local
 # fixture while testing. Must be https (plain http only for localhost or a
 # loopback address); no credentials, query string or fragment. On its very
@@ -36,7 +56,7 @@ github_repo = "anthropics/claude-code"
 
 # Stable iOS and macOS releases are posted by `digest watch` from the Apple
 # Developer releases feed (betas, RCs and other Apple platforms are ignored).
-# Always on; feed_url only overrides the default
+# On by default; feed_url only overrides the default
 # (https://developer.apple.com/news/releases/rss/releases.rss), with the same
 # rules as drupal_security.feed_url. Each platform's first run records the
 # feed's current releases as the baseline and posts one notice.
@@ -45,11 +65,11 @@ github_repo = "anthropics/claude-code"
 
 # PHP releases (latest release of every supported branch, security releases
 # flagged) and PHP security advisories (GitHub advisories of php/php-src) are
-# posted by `digest watch` in the same hourly run as Go. Both are always on;
-# the keys below only override the endpoints, with the same rules as
-# drupal_security.feed_url. GITHUB_TOKEN is sent to advisories_url only when
-# it is https://api.github.com. Each source's first run records the current
-# state as the baseline and posts one notice.
+# posted by `digest watch` in the same hourly run as Go. Both are on by
+# default; the keys below only override the endpoints, with the same rules
+# as drupal_security.feed_url. GITHUB_TOKEN is sent to advisories_url only
+# when it is https://api.github.com. Each source's first run records the
+# current state as the baseline and posts one notice.
 [php]
 # releases_url   = "https://www.php.net/releases/active.php"
 # advisories_url = "https://api.github.com/repos/php/php-src/security-advisories"

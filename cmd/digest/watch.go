@@ -1,8 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -31,6 +35,21 @@ func newWatchCmd(flags *rootFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// Before the store opens, so a typo fails the run (and fires
+			// the failure alert) without touching the database.
+			if err := validateExcludedSources(cfg.Watch.Exclude); err != nil {
+				return err
+			}
+			// Keep Telegram on its own client because telegram.New installs a
+			// defensive URL sanitizer on the injected client.
+			apiHTTP := httpx.New()
+			tgHTTP := httpx.New()
+			sources := watchSources(cfg, apiHTTP, log)
+			if len(sources) == 0 {
+				// Not an error: failing would send an alert every hour.
+				log.Warn("no watch source runs: every source is excluded or not configured",
+					"exclude", cfg.Watch.Exclude)
+			}
 
 			st, err := store.Open(ctx, "file:"+cfg.Database.Path)
 			if err != nil {
@@ -40,29 +59,6 @@ func newWatchCmd(flags *rootFlags) *cobra.Command {
 			if err := st.Migrate(ctx); err != nil {
 				return fmt.Errorf("migrate: %w", err)
 			}
-
-			// Keep Telegram on its own client because telegram.New installs a
-			// defensive URL sanitizer on the injected client.
-			apiHTTP := httpx.New()
-			tgHTTP := httpx.New()
-
-			sources := []releasewatch.Source{
-				&claudecode.Source{
-					Package:    cfg.ClaudeCode.NPMPackage,
-					GitHubRepo: cfg.ClaudeCode.GitHubRepo,
-					NPM:        claudecode.NewNPMClient(apiHTTP),
-					GitHub:     claudecode.NewGitHubClient(apiHTTP, cfg.ClaudeCode.GitHubToken),
-					Logger:     log,
-				},
-				gorelease.NewSource(apiHTTP),
-				phpReleaseSource(cfg, apiHTTP, log),
-				phpSecuritySource(cfg, apiHTTP, log),
-				drupalSecuritySource(cfg, apiHTTP, log),
-			}
-			for _, p := range applerelease.Platforms {
-				sources = append(sources, appleReleaseSource(cfg, apiHTTP, log, p))
-			}
-			sources = append(sources, distroSecuritySources(cfg, apiHTTP, log)...)
 
 			runner := &releasewatch.Runner{
 				Sources:  sources,
@@ -92,31 +88,166 @@ func newWatchCmd(flags *rootFlags) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false,
-		"fetch all release sources and render messages to stdout, but don't post or touch the DB")
+		"fetch every release source that runs (not excluded; distro sources only with a package list) "+
+			"and render messages to stdout, but don't post or touch the DB")
 	return cmd
+}
+
+// Source IDs with no exported constant in their package. The other IDs are
+// the packages' PackageKey constants, which equal their sources' Name().
+const (
+	claudeCodeID     = "claude-code"
+	ubuntuSecurityID = "ubuntu-security"
+	debianSecurityID = "debian-security"
+)
+
+// Limits on the `[watch] exclude` list. Nine IDs exist today; the bounds
+// keep a pasted blob out of error messages.
+const (
+	maxExcludedSources = 64
+	maxSourceIDBytes   = 64
+)
+
+// sourceBuilder builds one watch source. It returns a nil interface (never a
+// typed nil) when the source is not configured: the distro sources without a
+// package list.
+type sourceBuilder func(cfg *config.Config, h *httpx.Client, log *slog.Logger) releasewatch.Source
+
+// watchSourceDef is one `digest watch` source: its ID, as used in
+// `[watch] exclude`, and its builder.
+type watchSourceDef struct {
+	name  string
+	build sourceBuilder
+}
+
+// watchSourceDefs is the one ordered list of watch sources: it sets the run
+// order and the valid IDs for `[watch] exclude`. Each ID equals the built
+// source's Name(). A new source adds one entry here, its name/key pair to
+// wantWatchSources (TestWatchSources), a commented line to the exclude list
+// in config.example.toml (TestConfigExampleListsSources), and its ID to the
+// README lists.
+func watchSourceDefs() []watchSourceDef {
+	defs := []watchSourceDef{
+		{claudeCodeID, claudeCodeSource},
+		{gorelease.PackageKey, goReleaseSource},
+		{phprelease.PackageKey, phpReleaseSource},
+		{phpsec.PackageKey, phpSecuritySource},
+		{drupalsec.PackageKey, drupalSecuritySource},
+	}
+	for _, p := range applerelease.Platforms {
+		defs = append(defs, watchSourceDef{p.PackageKey(), appleReleaseSource(p)})
+	}
+	return append(defs,
+		watchSourceDef{ubuntuSecurityID, ubuntuSecuritySource},
+		watchSourceDef{debianSecurityID, debianSecuritySource},
+	)
+}
+
+// watchSourceNames lists every watch source name, in run order.
+func watchSourceNames() []string {
+	defs := watchSourceDefs()
+	names := make([]string, len(defs))
+	for i, d := range defs {
+		names[i] = d.name
+	}
+	return names
+}
+
+// validateExcludedSources checks the `[watch] exclude` list: no empty,
+// over-long or repeated entry, and every entry an existing source ID, so a
+// typo cannot leave the intended source running. The distro sources are
+// valid IDs even without a package list. Only `digest watch` and
+// `digest config-check` call it (config.Load only trims the list), so a bad
+// list fails the hourly run and its failure alert still goes out. An
+// over-long entry is not quoted back.
+func validateExcludedSources(exclude []string) error {
+	if len(exclude) > maxExcludedSources {
+		return fmt.Errorf("watch.exclude lists %d sources (max %d)", len(exclude), maxExcludedSources)
+	}
+	known := watchSourceNames()
+	var problems, unknown []string
+	seen := make(map[string]bool, len(exclude))
+	for i, name := range exclude {
+		switch {
+		case name == "":
+			problems = append(problems, fmt.Sprintf("entry %d is empty", i+1))
+		case len(name) > maxSourceIDBytes:
+			problems = append(problems, fmt.Sprintf("entry %d is longer than %d bytes", i+1, maxSourceIDBytes))
+		case seen[name]:
+			problems = append(problems, fmt.Sprintf("%q is listed twice", name))
+		case !slices.Contains(known, name):
+			unknown = append(unknown, strconv.Quote(name))
+		}
+		seen[name] = true
+	}
+	if len(unknown) > 0 {
+		problems = append(problems, fmt.Sprintf("unknown source ID %s (known: %s)",
+			strings.Join(unknown, ", "), strings.Join(known, ", ")))
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return errors.New("watch.exclude: " + strings.Join(problems, "; "))
+}
+
+// watchSources builds the sources `digest watch` runs, in order. A source
+// in the `[watch] exclude` list is not built at all, so it fetches, posts
+// and records nothing; one that is not configured is skipped.
+func watchSources(cfg *config.Config, h *httpx.Client, log *slog.Logger) []releasewatch.Source {
+	var sources []releasewatch.Source
+	for _, d := range watchSourceDefs() {
+		if cfg.Watch.Excluded(d.name) {
+			log.Info("watch source excluded", "source", d.name)
+			continue
+		}
+		if src := d.build(cfg, h, log); src != nil {
+			sources = append(sources, src)
+		}
+	}
+	return sources
+}
+
+// claudeCodeSource wires the Claude Code npm/GitHub release source.
+func claudeCodeSource(cfg *config.Config, h *httpx.Client, log *slog.Logger) releasewatch.Source {
+	return &claudecode.Source{
+		Package:    cfg.ClaudeCode.NPMPackage,
+		GitHubRepo: cfg.ClaudeCode.GitHubRepo,
+		NPM:        claudecode.NewNPMClient(h),
+		GitHub:     claudecode.NewGitHubClient(h, cfg.ClaudeCode.GitHubToken),
+		Logger:     log,
+	}
+}
+
+// goReleaseSource wires the go.dev stable release source. It has no config.
+func goReleaseSource(_ *config.Config, h *httpx.Client, log *slog.Logger) releasewatch.Source {
+	src := gorelease.NewSource(h)
+	src.Logger = log
+	return src
 }
 
 // drupalSecuritySource wires the drupal.org advisory source, honouring the
 // optional feed URL override from config.
-func drupalSecuritySource(cfg *config.Config, h *httpx.Client, log *slog.Logger) *drupalsec.Source {
+func drupalSecuritySource(cfg *config.Config, h *httpx.Client, log *slog.Logger) releasewatch.Source {
 	src := drupalsec.NewSource(h)
 	src.Client.SetFeedURL(cfg.DrupalSecurity.FeedURL)
 	src.Logger = log
 	return src
 }
 
-// appleReleaseSource wires the stable release source for one Apple platform,
-// honouring the optional feed URL override from config.
-func appleReleaseSource(cfg *config.Config, h *httpx.Client, log *slog.Logger, p applerelease.Platform) *applerelease.Source {
-	src := applerelease.NewSource(h, p)
-	src.Client.SetFeedURL(cfg.AppleReleases.FeedURL)
-	src.Logger = log
-	return src
+// appleReleaseSource returns the builder for one Apple platform's stable
+// release source, honouring the optional feed URL override from config.
+func appleReleaseSource(p applerelease.Platform) sourceBuilder {
+	return func(cfg *config.Config, h *httpx.Client, log *slog.Logger) releasewatch.Source {
+		src := applerelease.NewSource(h, p)
+		src.Client.SetFeedURL(cfg.AppleReleases.FeedURL)
+		src.Logger = log
+		return src
+	}
 }
 
 // phpReleaseSource wires the php.net release source, honouring the optional
 // endpoint override from config.
-func phpReleaseSource(cfg *config.Config, h *httpx.Client, log *slog.Logger) *phprelease.Source {
+func phpReleaseSource(cfg *config.Config, h *httpx.Client, log *slog.Logger) releasewatch.Source {
 	src := phprelease.NewSource(h)
 	src.Client.SetActiveURL(cfg.PHP.ReleasesURL)
 	src.Logger = log
@@ -126,28 +257,35 @@ func phpReleaseSource(cfg *config.Config, h *httpx.Client, log *slog.Logger) *ph
 // phpSecuritySource wires the PHP security advisory source, honouring the
 // optional endpoint override from config. The client sends GITHUB_TOKEN only
 // to api.github.com.
-func phpSecuritySource(cfg *config.Config, h *httpx.Client, log *slog.Logger) *phpsec.Source {
+func phpSecuritySource(cfg *config.Config, h *httpx.Client, log *slog.Logger) releasewatch.Source {
 	src := phpsec.NewSource(h, cfg.ClaudeCode.GitHubToken)
 	src.Client.SetAPIURL(cfg.PHP.AdvisoriesURL)
 	src.Logger = log
 	return src
 }
 
-// distroSecuritySources wires the Ubuntu and Debian security advisory
-// sources. Each is opt-in: it runs only when its package list is set.
-func distroSecuritySources(cfg *config.Config, h *httpx.Client, log *slog.Logger) []releasewatch.Source {
-	var out []releasewatch.Source
-	if u := cfg.UbuntuSecurity; u.Enabled() {
-		client := distrosec.NewUbuntuClient(h, u.Release).SetURL(u.NoticesURL)
-		src := distrosec.NewUbuntuSource(client, u.Packages)
-		src.Logger = log
-		out = append(out, src)
+// ubuntuSecuritySource wires the Ubuntu Security Notice source. It is
+// opt-in: without a package list it returns nil and does not run.
+func ubuntuSecuritySource(cfg *config.Config, h *httpx.Client, log *slog.Logger) releasewatch.Source {
+	u := cfg.UbuntuSecurity
+	if !u.Enabled() {
+		return nil
 	}
-	if d := cfg.DebianSecurity; d.Enabled() {
-		client := distrosec.NewDebianClient(h).SetURL(d.FeedURL)
-		src := distrosec.NewDebianSource(client, d.Packages)
-		src.Logger = log
-		out = append(out, src)
+	client := distrosec.NewUbuntuClient(h, u.Release).SetURL(u.NoticesURL)
+	src := distrosec.NewUbuntuSource(client, u.Packages)
+	src.Logger = log
+	return src
+}
+
+// debianSecuritySource wires the Debian Security Advisory source. It is
+// opt-in: without a package list it returns nil and does not run.
+func debianSecuritySource(cfg *config.Config, h *httpx.Client, log *slog.Logger) releasewatch.Source {
+	d := cfg.DebianSecurity
+	if !d.Enabled() {
+		return nil
 	}
-	return out
+	client := distrosec.NewDebianClient(h).SetURL(d.FeedURL)
+	src := distrosec.NewDebianSource(client, d.Packages)
+	src.Logger = log
+	return src
 }

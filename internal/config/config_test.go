@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -363,5 +364,59 @@ func TestDistroSecurityEnabled(t *testing.T) {
 	}
 	if DefaultUbuntuRelease != "noble" {
 		t.Errorf("DefaultUbuntuRelease = %q", DefaultUbuntuRelease)
+	}
+}
+
+func TestLoadWatchExclude(t *testing.T) {
+	t.Setenv(EnvTelegramBotToken, "tg-stub")
+
+	cfg, err := Load(writeConfig(t, validTOML))
+	if err != nil {
+		t.Fatalf("Load without [watch]: %v", err)
+	}
+	if len(cfg.Watch.Exclude) != 0 || cfg.Watch.Excluded("php") {
+		t.Errorf("Exclude = %q without a [watch] section, want empty", cfg.Watch.Exclude)
+	}
+
+	cfg, err = Load(writeConfig(t, validTOML+"\n[watch]\nexclude = [\" php \", \"ios\"]\n"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !slices.Equal(cfg.Watch.Exclude, []string{"php", "ios"}) {
+		t.Errorf("Exclude = %q, want trimmed [php ios]", cfg.Watch.Exclude)
+	}
+	for name, want := range map[string]bool{"php": true, "ios": true, "go": false} {
+		if got := cfg.Watch.Excluded(name); got != want {
+			t.Errorf("Excluded(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// TestLoadLeavesExcludeChecksToWatch pins that Load accepts a malformed
+// exclusion list: only `digest watch` and `digest config-check` validate it,
+// so it can never stop `digest daily` or the failure alert (`digest notify`),
+// which load the same file.
+func TestLoadLeavesExcludeChecksToWatch(t *testing.T) {
+	t.Setenv(EnvTelegramBotToken, "tg-stub")
+	cfg, err := Load(writeConfig(t, validTOML+"\n[watch]\nexclude = [\"php\", \"php\", \"  \", \"pyhton\"]\n"))
+	if err != nil {
+		t.Fatalf("Load rejected a malformed exclude list: %v", err)
+	}
+	if !slices.Equal(cfg.Watch.Exclude, []string{"php", "php", "", "pyhton"}) {
+		t.Errorf("Exclude = %q, want entries trimmed and kept", cfg.Watch.Exclude)
+	}
+	// A value that is not a list of strings is still a TOML type error.
+	if _, err := Load(writeConfig(t, validTOML+"\n[watch]\nexclude = [1]\n")); err == nil || !strings.Contains(err.Error(), "parse config") {
+		t.Errorf("err = %v, want a parse error", err)
+	}
+}
+
+// TestLoadRejectsUnknownWatchKey uses `disabled`, the name an earlier draft
+// of this setting had, as the unknown key.
+func TestLoadRejectsUnknownWatchKey(t *testing.T) {
+	t.Setenv(EnvTelegramBotToken, "tg-stub")
+	_, err := Load(writeConfig(t, validTOML+"\n[watch]\ndisabled = [\"php\"]\n"))
+	if err == nil || !strings.Contains(err.Error(), "watch.disabled") {
+		t.Fatalf("err = %v, want unknown key watch.disabled", err)
 	}
 }
