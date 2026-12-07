@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-07
+
 ### Added
 
 - `[watch] exclude`, an exclusion list of `digest watch` source IDs to
@@ -15,32 +17,36 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   list nothing is excluded, so existing configs need no change.
   `config.example.toml` shows every ID inside the list, commented out. An
   excluded source fetches, posts and records nothing (excluding one of
-  the four security sources is logged at Warn); removing it from the list
-  resumes it from what `releases_seen` holds. An unknown, empty or
-  repeated ID fails `digest watch` (before the database is opened) and
-  `digest config-check`; the other commands ignore the IDs. A value that
-  is not a list of strings, or a misspelt key, is a TOML error that stops
-  every command loading the full config, like any config error.
-  `digest config-check` prints the list and the sources that will run,
-  marks the settings of excluded sources, and both commands warn when no
-  source runs ([#29](https://github.com/olegiv/it-digest-bot/issues/29)).
-  A build without `[watch]` support (v0.5.0 or older) rejects the
-  section, header included.
+  the four security sources is logged at Warn, audit WATCH-004);
+  removing it from the list resumes it from what `releases_seen` holds.
+  An unknown, empty or repeated ID fails `digest watch` (before the
+  database is opened) and `digest config-check`; the other commands
+  ignore the IDs. A value that is not a list of strings, or a misspelt
+  key, is a TOML error that stops every command loading the full config,
+  like any config error. `digest config-check` prints the list and the
+  sources that will run, marks the settings of excluded sources, and both
+  commands warn when no source runs (WATCH-002)
+  ([#29](https://github.com/olegiv/it-digest-bot/issues/29)). A build
+  without `[watch]` support (v0.5.0 or older) rejects the section, header
+  included.
 - `make rollback` (`deploy/rollback.sh`) first runs the previous binary's
   `config-check` on the live config and refuses to swap if it fails, so a
-  rollback cannot leave every timer run failing; `FORCE=1` overrides.
+  rollback cannot leave every timer run failing; `FORCE=1` overrides
+  (WATCH-003).
 
 ### Changed
 
 - Dependencies: `github.com/mmcdole/gofeed` v1.7.0 (with
-  `github.com/mmcdole/goxpp/v2` v2.1.0). Developer and CI tools:
-  golangci-lint v2.15.0 and govulncheck v1.10.0 (`make install-tools`
-  installs them); the new linter reports nothing, and govulncheck finds
-  no vulnerabilities. Feed parsing is covered for RSS, Atom and RDF
+  `github.com/mmcdole/goxpp/v2` v2.1.0) and `modernc.org/sqlite` v1.64.0
+  (`modernc.org/libc` v1.80.1 and `modernc.org/memory` v1.12.1 unchanged,
+  the exact versions it requires). Developer and CI tools: golangci-lint
+  v2.15.0 and govulncheck v1.10.0 (`make install-tools` installs them);
+  the new linter reports nothing, and govulncheck finds no
+  vulnerabilities. Feed parsing is covered for RSS, Atom and RDF
   ([#38](https://github.com/olegiv/it-digest-bot/issues/38)).
 - `digest notify`, the failure alert, now reads only `[telegram]` and
   `[log]` from `config.toml`. A config error elsewhere, which may be what
-  failed the unit, no longer stops its alert too.
+  failed the unit, no longer stops its alert too (WATCH-001).
 - Config keys must be lower case. The TOML decoder matches keys to
   settings regardless of case, so a file with both `exclude` and
   `EXCLUDE` used one of them at random on each run.
@@ -59,11 +65,12 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 - `make uninstall` also stops and removes the backup timer and service,
   the `it-digest-notify@` alert template and `it-digest-backup`, and
   clears failed unit state. It used to leave them behind after deleting
-  the `it-digest` user they run as.
+  the `it-digest` user they run as (DEPLOY-002).
 - `IT_DIGEST_BACKUP_KEEP_DAYS` was offered in `deploy/deploy.env`, which
   never reaches the server. It is now documented as a systemd drop-in for
   `it-digest-backup.service`, and the backup script rejects a value that
-  is not a whole number of days.
+  is not a whole number of days; rerun `deploy/install.sh` on the server
+  to install the updated script (DEPLOY-003).
 - `make deploy` no longer leaves systemd asking for a reload. It synced
   the units with `rsync -t`, which copied the local file times to the
   server even when the content was unchanged; after a fresh checkout,
@@ -76,11 +83,12 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 - `make backup` snapshots the database into a private temporary
   directory on the server (mode 0700, owned by `it-digest`) instead of a
-  predictable `/tmp` file, removes it even when a step fails, and saves
-  the local copy with mode 600.
+  predictable `/tmp` file, reads and removes it as `it-digest` (so a
+  non-root SSH user works too), removes it even when a step fails, and
+  saves the local copy with mode 600 (DEPLOY-001).
 - `make deploy` uploads the binary as `digest.new`, checks that it runs,
   and renames it into place atomically, so a timer firing during the
-  upload never starts a half-written binary.
+  upload never starts a half-written binary (DEPLOY-004).
 
 ## [0.5.0] — 2026-11-30
 
@@ -685,7 +693,8 @@ Initial public release.
 - Full local security audit, all actionable findings (1 HIGH, 4 MEDIUM, 4 LOW)
   closed in source before the initial release.
 
-[Unreleased]: https://github.com/olegiv/it-digest-bot/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/olegiv/it-digest-bot/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/olegiv/it-digest-bot/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/olegiv/it-digest-bot/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/olegiv/it-digest-bot/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/olegiv/it-digest-bot/compare/v0.3.0...v0.4.0
