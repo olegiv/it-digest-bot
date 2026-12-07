@@ -55,8 +55,9 @@ const (
 	PlatformMacOS Platform = "macOS"
 )
 
-// Platforms lists every tracked platform. Adding one here (and to
-// titleRe) is all it takes to track another OS.
+// Platforms lists every tracked platform. Adding one here and to titleRe
+// tracks another OS; cmd/digest then also needs its ID in wantWatchSources,
+// in the exclude list of config.example.toml and in the README lists.
 var Platforms = []Platform{PlatformIOS, PlatformMacOS}
 
 // PackageKey is the releases_seen.package value for the platform ("ios",

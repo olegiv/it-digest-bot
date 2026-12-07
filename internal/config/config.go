@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -25,6 +26,7 @@ const (
 type Config struct {
 	Telegram       TelegramConfig       `toml:"telegram"`
 	Database       DatabaseConfig       `toml:"database"`
+	Watch          WatchConfig          `toml:"watch"`
 	ClaudeCode     ClaudeCodeConfig     `toml:"claudecode"`
 	DrupalSecurity DrupalSecurityConfig `toml:"drupal_security"`
 	AppleReleases  AppleReleasesConfig  `toml:"apple_releases"`
@@ -47,6 +49,24 @@ type DatabaseConfig struct {
 	Path string `toml:"path"`
 }
 
+// WatchConfig tunes `digest watch` as a whole. Exclude is an exclusion
+// list: a source named in it is skipped (e.g. "php-security"). Without the
+// list nothing is excluded; the Ubuntu and Debian sources still need their
+// package lists. Load only trims the entries. They are validated in
+// cmd/digest, by `digest watch` and `digest config-check` alone, because
+// config must not import the feed clients, and so that a wrong ID never
+// stops `digest daily`. A value that is not a list of strings is still a
+// TOML error in Load, like any other; the failure alert reads only
+// [telegram] and [log] (LoadAlert), so even that cannot stop it.
+type WatchConfig struct {
+	Exclude []string `toml:"exclude"`
+}
+
+// Excluded reports whether the exclusion list names the source.
+func (w WatchConfig) Excluded(name string) bool {
+	return slices.Contains(w.Exclude, name)
+}
+
 type ClaudeCodeConfig struct {
 	NPMPackage  string `toml:"npm_package"`
 	GitHubRepo  string `toml:"github_repo"`
@@ -54,29 +74,32 @@ type ClaudeCodeConfig struct {
 }
 
 // DrupalSecurityConfig tunes the drupal.org security advisory source of
-// `digest watch`. The source is always on; the only setting overrides the
-// feed URL (empty = the combined core+contrib+PSA feed built into the
-// source). Plain http is accepted only for localhost or a loopback address,
-// so a fixture can be served locally for testing; credentials, query strings
-// and fragments are rejected (see validateFeedURL).
+// `digest watch`. The source is on by default (`[watch] exclude` can skip
+// it); the only setting overrides the feed URL (empty = the combined
+// core+contrib+PSA feed built into the source). Plain http is accepted only
+// for localhost or a loopback address, so a fixture can be served locally
+// for testing; credentials, query strings and fragments are rejected (see
+// validateFeedURL).
 type DrupalSecurityConfig struct {
 	FeedURL string `toml:"feed_url"`
 }
 
-// AppleReleasesConfig tunes the stable iOS/macOS release source of
-// `digest watch`. The source is always on; the only setting overrides the
-// Apple Developer releases feed URL (empty = the built-in default), with the
-// same rules as DrupalSecurityConfig.FeedURL.
+// AppleReleasesConfig tunes the stable iOS/macOS release sources of
+// `digest watch`. They are on by default (`[watch] exclude` can skip them);
+// the only setting overrides the Apple Developer releases feed URL (empty =
+// the built-in default), with the same rules as
+// DrupalSecurityConfig.FeedURL.
 type AppleReleasesConfig struct {
 	FeedURL string `toml:"feed_url"`
 }
 
 // PHPConfig tunes the PHP release and PHP security advisory sources of
-// `digest watch`. Both sources are always on; the settings only override the
-// php.net active-branches endpoint and the GitHub php/php-src security
-// advisories endpoint (empty = the built-in defaults), with the same rules
-// as DrupalSecurityConfig.FeedURL. GITHUB_TOKEN is sent to the advisories
-// endpoint only when it is https://api.github.com.
+// `digest watch`. Both sources are on by default (`[watch] exclude` can skip
+// them); the settings only override the php.net active-branches endpoint and
+// the GitHub php/php-src security advisories endpoint (empty = the built-in
+// defaults), with the same rules as DrupalSecurityConfig.FeedURL.
+// GITHUB_TOKEN is sent to the advisories endpoint only when it is
+// https://api.github.com.
 type PHPConfig struct {
 	ReleasesURL   string `toml:"releases_url"`
 	AdvisoriesURL string `toml:"advisories_url"`
@@ -97,10 +120,12 @@ type UbuntuSecurityConfig struct {
 // DefaultUbuntuRelease is Ubuntu 24.04 LTS (pkgname.DefaultUbuntuRelease).
 const DefaultUbuntuRelease = pkgname.DefaultUbuntuRelease
 
-// Enabled reports whether the Ubuntu source runs: only with a package list.
+// Enabled reports whether the Ubuntu source is configured, i.e. has a
+// package list. `[watch] exclude` can still skip it.
 func (c UbuntuSecurityConfig) Enabled() bool { return len(c.Packages) > 0 }
 
-// Enabled reports whether the Debian source runs: only with a package list.
+// Enabled reports whether the Debian source is configured, i.e. has a
+// package list. `[watch] exclude` can still skip it.
 func (c DebianSecurityConfig) Enabled() bool { return len(c.Packages) > 0 }
 
 // DebianSecurityConfig enables Debian Security Advisory alerts in
@@ -171,6 +196,16 @@ func Load(path string) (*Config, error) {
 		}
 		return nil, fmt.Errorf("unknown config keys: %s", strings.Join(keys, ", "))
 	}
+	// The TOML decoder matches keys to fields regardless of case, and with
+	// two spellings of one key (exclude and EXCLUDE) it picks one at random
+	// on each run. Every key here is lower case, so reject any other.
+	for _, k := range meta.Keys() {
+		for _, part := range k {
+			if part != strings.ToLower(part) {
+				return nil, fmt.Errorf("config key %+q must be lower case", k.String())
+			}
+		}
+	}
 
 	cfg.Telegram.BotToken = os.Getenv(EnvTelegramBotToken)
 	cfg.LLM.APIKey = os.Getenv(EnvAnthropicAPIKey)
@@ -195,6 +230,11 @@ func Load(path string) (*Config, error) {
 	cfg.UbuntuSecurity.Packages = trimList(cfg.UbuntuSecurity.Packages)
 	cfg.DebianSecurity.FeedURL = strings.TrimSpace(cfg.DebianSecurity.FeedURL)
 	cfg.DebianSecurity.Packages = trimList(cfg.DebianSecurity.Packages)
+	// Trim each name but keep empty entries, so `digest watch` and
+	// `digest config-check` report them instead of dropping them silently.
+	for i, name := range cfg.Watch.Exclude {
+		cfg.Watch.Exclude[i] = strings.TrimSpace(name)
+	}
 
 	if cfg.Digest.MaxPerSource == 0 {
 		cfg.Digest.MaxPerSource = DefaultMaxPerSource
@@ -202,6 +242,42 @@ func Load(path string) (*Config, error) {
 
 	if err := cfg.Validate(); err != nil {
 		return nil, err
+	}
+	return cfg, nil
+}
+
+// AlertConfig is the part of the config `digest notify` needs to post a
+// failure alert.
+type AlertConfig struct {
+	Telegram TelegramConfig `toml:"telegram"`
+	Log      LogConfig      `toml:"log"`
+}
+
+// LoadAlert reads only the [telegram] and [log] settings, plus the bot token
+// from the environment, for `digest notify`. Unlike Load it ignores every
+// other key and checks only what the alert needs, so a mistake elsewhere in
+// the file (perhaps the one that failed the unit) cannot also stop its
+// failure alert. The file must still be valid TOML, and [telegram] and
+// [log] must decode.
+func LoadAlert(path string) (*AlertConfig, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read config %s: %w", path, err)
+	}
+	cfg := &AlertConfig{}
+	if _, err := toml.Decode(string(b), cfg); err != nil {
+		return nil, fmt.Errorf("parse config %s: %w", path, err)
+	}
+	cfg.Telegram.BotToken = os.Getenv(EnvTelegramBotToken)
+	var errs []string
+	if cfg.Telegram.Channel == "" && cfg.Telegram.AdminChat == "" {
+		errs = append(errs, "telegram.channel or telegram.admin_chat is required")
+	}
+	if cfg.Telegram.BotToken == "" {
+		errs = append(errs, EnvTelegramBotToken+" env var is required")
+	}
+	if len(errs) > 0 {
+		return nil, errors.New("invalid alert config: " + strings.Join(errs, "; "))
 	}
 	return cfg, nil
 }

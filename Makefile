@@ -114,7 +114,7 @@ deploy: ## Build + ship binary to server (HOST= overrides deploy/deploy.env)
 	HOST=$(HOST) ./deploy/deploy.sh
 
 rollback: ## Swap /usr/local/bin/digest with .prev backup if present
-	HOST=$(HOST) ./deploy/rollback.sh
+	HOST=$(HOST) FORCE=$(FORCE) ./deploy/rollback.sh
 
 backup: ## Snapshot state.db → backups/ (HOST= overrides deploy/deploy.env)
 	HOST=$(HOST) ./deploy/backup.sh
