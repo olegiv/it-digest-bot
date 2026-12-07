@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [0.6.0] — 2026-12-07
 
+### Upgrade notes
+
+- **No config change is needed.** Without a `[watch]` section nothing is
+  excluded, and every source runs as before.
+- **Config keys must be lower case.** v0.6.0 refuses to start on a key
+  such as `[Telegram]` or `EXCLUDE`. Before deploying, check the server's
+  config; no output means it is fine:
+  `grep -nE '^\s*\[.*[A-Z]|^\s*[A-Za-z_.-]*[A-Z][A-Za-z_.-]*\s*=' /etc/it-digest/config.toml`
+- **Rerun `deploy/install.sh` on the server once.** `make deploy`
+  updates the binary and the systemd units, not
+  `/usr/local/bin/it-digest-backup`, which carries the new retention check.
+- **Rollback.** v0.5.0 and older reject a `[watch]` section, header
+  included. `make rollback` now runs the previous binary's `config-check`
+  first and refuses if it fails: remove the whole `[watch]` section, or
+  set `FORCE=1`. Without a `[watch]` section, rolling back to v0.5.0 works
+  as before.
+- **Deploy from the `v0.6.0` tag** (after publishing the release), so the
+  binary reports v0.6.0; the version comes from `git describe`.
+
 ### Added
 
 - `[watch] exclude`, an exclusion list of `digest watch` source IDs to

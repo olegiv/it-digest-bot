@@ -155,6 +155,8 @@ A third systemd timer handles **daily server-side backups** automatically — no
 
 `make backup HOST=x` (client-side) still works for ad-hoc local snapshots; the server-side timer is the automatic background safety net.
 
+`make deploy` updates the `digest` binary and the systemd units, but not `/usr/local/bin/it-digest-backup`: after a release that changes `deploy/it-digest-backup.sh`, copy the `deploy/` directory to the server and rerun `deploy/install.sh` (idempotent).
+
 ## Subcommands
 
 | Command                 | What it does                                                       |
