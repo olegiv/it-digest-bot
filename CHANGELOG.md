@@ -7,13 +7,46 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Added
+
+- `[watch] exclude`, an exclusion list of `digest watch` source IDs to
+  skip: `claude-code`, `go`, `php`, `php-security`, `drupal-security`,
+  `ios`, `macos`, `ubuntu-security` and `debian-security`. Without the
+  list nothing is excluded, so existing configs need no change.
+  `config.example.toml` shows every ID inside the list, commented out. An
+  excluded source fetches, posts and records nothing (excluding one of
+  the four security sources is logged at Warn); removing it from the list
+  resumes it from what `releases_seen` holds. An unknown, empty or
+  repeated ID fails `digest watch` (before the database is opened) and
+  `digest config-check`; the other commands ignore the IDs. A value that
+  is not a list of strings, or a misspelt key, is a TOML error that stops
+  every command loading the full config, like any config error.
+  `digest config-check` prints the list and the sources that will run,
+  marks the settings of excluded sources, and both commands warn when no
+  source runs ([#29](https://github.com/olegiv/it-digest-bot/issues/29)).
+  A build without `[watch]` support (v0.5.0 or older) rejects the
+  section, header included.
+- `make rollback` (`deploy/rollback.sh`) first runs the previous binary's
+  `config-check` on the live config and refuses to swap if it fails, so a
+  rollback cannot leave every timer run failing; `FORCE=1` overrides.
+
 ### Changed
 
+- `digest notify`, the failure alert, now reads only `[telegram]` and
+  `[log]` from `config.toml`. A config error elsewhere, which may be what
+  failed the unit, no longer stops its alert too.
+- Config keys must be lower case. The TOML decoder matches keys to
+  settings regardless of case, so a file with both `exclude` and
+  `EXCLUDE` used one of them at random on each run.
 - Planned work is now tracked in the
   [it-digest-bot Development](https://github.com/users/olegiv/projects/6)
   GitHub Project, with one milestone per release. The README roadmap and
   contributing notes point at it, and `AGENTS.md` and `CLAUDE.md` describe
   how issues, pull requests and the Project status fit together.
+- The README roadmap names the Claude Code watcher fixes in v0.7.0 and the
+  pinned-version update in v0.9.0, and lists SuiteCRM as unscheduled. It
+  also describes the daily digest's window correctly: the lookback window,
+  48 hours by default, not 24 hours.
 
 ### Fixed
 

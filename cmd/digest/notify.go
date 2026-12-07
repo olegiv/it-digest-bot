@@ -2,12 +2,14 @@ package main
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/olegiv/it-digest-bot/internal/config"
 	"github.com/olegiv/it-digest-bot/internal/httpx"
 	"github.com/olegiv/it-digest-bot/internal/telegram"
 )
@@ -26,10 +28,14 @@ func newNotifyCmd(flags *rootFlags) *cobra.Command {
 		Hidden: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			cfg, log, err := loadConfigAndLogger(flags.configPath, "notify")
+			// Only [telegram] and [log]: a config mistake elsewhere, which
+			// may be what failed the unit, must not also stop its alert.
+			cfg, err := config.LoadAlert(flags.configPath)
 			if err != nil {
-				return err
+				return fmt.Errorf("load config: %w", err)
 			}
+			log := newLogger(cfg.Log).With("cmd", "notify")
+			slog.SetDefault(log)
 			chat := cfg.Telegram.AdminChat
 			public := chat == ""
 			if public {
