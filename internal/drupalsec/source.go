@@ -51,9 +51,15 @@ func (s *Source) Candidates(ctx context.Context) ([]releasewatch.Candidate, erro
 	for _, w := range warnings {
 		s.logger().Warn("drupal security feed item skipped", "reason", w)
 	}
-	degraded := 0
+	degraded, nonPSA, withVersions := 0, 0, 0
 	for i := range advisories {
 		a := &advisories[i]
+		if a.Kind() != KindPSA {
+			nonPSA++
+			if a.AffectedVersions != "" {
+				withVersions++
+			}
+		}
 		if missing := a.MissingFields(); len(missing) > 0 {
 			degraded++
 			s.logger().Warn("drupal security advisory parsed with missing fields; drupal.org markup may have changed",
@@ -61,6 +67,13 @@ func (s *Source) Candidates(ctx context.Context) ([]releasewatch.Candidate, erro
 				"link", a.Link,
 				"missing", missing)
 		}
+	}
+	// Some advisories lack affected versions (see MissingFields), but a feed
+	// in which no non-PSA advisory has them points at markup drift. PSAs never
+	// carry the field and are not counted.
+	if nonPSA > 0 && withVersions == 0 {
+		s.logger().Warn("no drupal security advisory carries affected versions; drupal.org markup may have changed",
+			"advisories", nonPSA)
 	}
 
 	sort.SliceStable(advisories, func(i, j int) bool {
@@ -81,11 +94,20 @@ func (s *Source) Candidates(ctx context.Context) ([]releasewatch.Candidate, erro
 			Version: a.Version(),
 			URL:     a.Link,
 			Render: func(context.Context) (*releasewatch.Announcement, error) {
+				// The runner renders only unseen advisories it is about to
+				// post (or print in a dry run), so a gap is logged once per
+				// post attempt, not on every run.
+				if a.Kind() != KindPSA && a.AffectedVersions == "" {
+					s.logger().Info("drupal security advisory has no affected versions",
+						"version", a.Version(),
+						"link", a.Link)
+				}
 				return announcement(a), nil
 			},
 		})
 	}
-	s.logger().Info("drupal security advisories", "count", len(out), "skipped", len(warnings), "degraded", degraded)
+	s.logger().Info("drupal security advisories", "count", len(out), "skipped", len(warnings), "degraded", degraded,
+		"non_psa", nonPSA, "with_affected_versions", withVersions)
 	return out, nil
 }
 

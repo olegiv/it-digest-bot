@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Fixed
+
+- A Drupal security advisory without "Affected versions" no longer logs
+  "drupal security advisory parsed with missing fields" on every
+  `digest watch` run while it stays in the feed. drupal.org leaves the
+  field out of some advisories, both for unsupported projects and for
+  some ordinary ones. Such advisories were already posted correctly; one
+  is now logged once at Info when it is posted, and the run's summary
+  line shows how many non-PSA advisories carry the field. A feed where no
+  advisory other than a PSA carries the field still points at markup
+  drift, so that logs one warning per run
+  ([#44](https://github.com/olegiv/it-digest-bot/issues/44)).
+
 ## [0.6.0] — 2026-12-07
 
 ### Upgrade notes

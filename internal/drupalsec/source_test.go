@@ -1,8 +1,11 @@
 package drupalsec
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -18,7 +21,8 @@ import (
 func newTestSource(t *testing.T, body string) *Source {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, body)
+		// A failed write makes Fetch return an error.
+		_, _ = fmt.Fprint(w, body)
 	}))
 	t.Cleanup(srv.Close)
 	src := NewSource(testHTTP())
@@ -125,6 +129,94 @@ func TestSourceCandidatesSkipsBrokenItems(t *testing.T) {
 	}
 }
 
+// TestSourceCandidatesAffectedVersionsDrift pins how missing affected versions
+// are logged. An advisory without them is not degraded, and is logged once at
+// Info when it is rendered for posting. A feed in which no non-PSA advisory
+// has them logs one drift warning per Candidates call; a PSA-only feed logs
+// none. The summary line carries the counts.
+func TestSourceCandidatesAffectedVersionsDrift(t *testing.T) {
+	t.Parallel()
+	v903 := withoutAffectedVersions(t, "903")
+	v904 := withoutAffectedVersions(t, "904")
+	tests := []struct {
+		name                 string
+		items                []string
+		cands                int // candidates returned
+		drift                int // drift warnings
+		degraded             int // missing-field warnings, and the summary's degraded count
+		nonPSA, withVersions int // summary counts; nonPSA is also the drift warning's count
+		unversioned          int // Info lines once every candidate is rendered
+	}{
+		{"one advisory without versions", []string{handcraftedItem, v903}, 2, 0, 0, 2, 1, 1},
+		{"without versions listed first", []string{v903, handcraftedItem}, 2, 0, 0, 2, 1, 1},
+		{"two advisories without versions", []string{v903, v904, psaItem}, 3, 1, 0, 2, 0, 2},
+		{"one-item feed without versions", []string{v903}, 1, 1, 0, 1, 0, 1},
+		{"only a PSA", []string{psaItem}, 1, 0, 0, 0, 0, 0},
+		{"unstructured advisory", []string{unstructuredItem}, 1, 1, 1, 1, 0, 1},
+		{"empty-ID and empty-description items", []string{edgeItems}, 2, 1, 2, 2, 0, 2},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var logs bytes.Buffer
+			src := newTestSource(t, string(feedWith(tc.items...)))
+			src.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+			ctx := context.Background()
+			cands, err := src.Candidates(ctx)
+			if err != nil {
+				t.Fatalf("Candidates: %v", err)
+			}
+			if len(cands) != tc.cands {
+				t.Fatalf("candidates = %d, want %d", len(cands), tc.cands)
+			}
+			for _, c := range cands {
+				if _, err := c.Render(ctx); err != nil {
+					t.Fatalf("Render %s: %v", c.Version, err)
+				}
+			}
+
+			var drift, degraded, unversioned, summaries int
+			for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+				var e struct {
+					Level        string `json:"level"`
+					Msg          string `json:"msg"`
+					Advisories   int    `json:"advisories"`
+					Degraded     int    `json:"degraded"`
+					NonPSA       int    `json:"non_psa"`
+					WithVersions int    `json:"with_affected_versions"`
+				}
+				if err := json.Unmarshal([]byte(line), &e); err != nil {
+					t.Fatalf("log line %q: %v", line, err)
+				}
+				switch {
+				case strings.HasPrefix(e.Msg, "no drupal security advisory carries affected versions;"):
+					drift++
+					if e.Level != "WARN" || e.Advisories != tc.nonPSA {
+						t.Errorf("drift warning %s with advisories=%d, want WARN with %d", e.Level, e.Advisories, tc.nonPSA)
+					}
+				case strings.HasPrefix(e.Msg, "drupal security advisory parsed with missing fields;"):
+					degraded++
+				case e.Msg == "drupal security advisory has no affected versions":
+					unversioned++
+					if e.Level != "INFO" {
+						t.Errorf("no-versions line logged at %s, want INFO", e.Level)
+					}
+				case e.Msg == "drupal security advisories":
+					summaries++
+					if e.Degraded != tc.degraded || e.NonPSA != tc.nonPSA || e.WithVersions != tc.withVersions {
+						t.Errorf("summary degraded=%d non_psa=%d with_affected_versions=%d, want %d/%d/%d",
+							e.Degraded, e.NonPSA, e.WithVersions, tc.degraded, tc.nonPSA, tc.withVersions)
+					}
+				}
+			}
+			if drift != tc.drift || degraded != tc.degraded || unversioned != tc.unversioned || summaries != 1 {
+				t.Errorf("drift %d, degraded %d, unversioned %d, summaries %d; want %d, %d, %d, 1:\n%s",
+					drift, degraded, unversioned, summaries, tc.drift, tc.degraded, tc.unversioned, logs.String())
+			}
+		})
+	}
+}
+
 // recordingSender is the minimal releasewatch.Sender for end-to-end tests.
 type recordingSender struct {
 	messages []string
@@ -148,7 +240,8 @@ func TestSourceThroughRunner(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
-		fmt.Fprint(w, body)
+		// A failed write makes Fetch return an error.
+		_, _ = fmt.Fprint(w, body)
 	}))
 	t.Cleanup(srv.Close)
 
