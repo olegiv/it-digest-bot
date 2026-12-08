@@ -17,8 +17,9 @@ Posts Claude Code, Go, PHP and stable iOS/macOS release announcements and new Dr
           │
           ▼
  ┌─────────────────┐      HTTPS      ┌──────────────┐
- │  digest watch   │ ─────────────▶  │    npm       │   dist-tags.latest
- │ (one-shot run)  │ ◀─────────────  └──────────────┘
+ │  digest watch   │ ─────────────▶  │  downloads.  │   Claude Code
+ │ (one-shot run)  │ ◀─────────────  │  claude.ai   │   latest channel
+ │                 │                 └──────────────┘
  │                 │      HTTPS      ┌──────────────┐
  │                 │ ─────────────▶  │    GitHub    │   latest release
  │                 │ ◀─────────────  │    API       │   notes
@@ -93,7 +94,7 @@ export TELEGRAM_BOT_TOKEN=123456:AA...
 # 5. apply SQLite migrations to a local db
 ./bin/digest migrate --config config.toml
 
-# 6. do a real check against npm + GitHub + go.dev + php.net + drupal.org + developer.apple.com + Telegram
+# 6. do a real check against downloads.claude.ai + GitHub + go.dev + php.net + drupal.org + developer.apple.com + Telegram
 ./bin/digest watch --config config.toml
 ```
 
@@ -180,7 +181,7 @@ All non-secret settings live in `config.toml`. See [`config.example.toml`](./con
 | `[telegram]`      | `admin_chat`   | no       | (falls back to `channel`) | Destination for OnFailure alerts. Set it to a private chat: alerts that fall back to the public channel omit the hostname, and `config-check` warns |
 | `[database]`      | `path`         | yes      | —                        | SQLite file path |
 | `[watch]`         | `exclude`      | no       | `[]` (nothing excluded)  | Exclusion list: watch source IDs to skip (`claude-code`, `go`, `php`, `php-security`, `drupal-security`, `ios`, `macos`, `ubuntu-security`, `debian-security`); an unknown ID is an error |
-| `[claudecode]`    | `npm_package`  | yes      | `@anthropic-ai/claude-code` | Required even when `claude-code` is in `[watch] exclude` |
+| `[claudecode]`    | `npm_package`  | yes      | `@anthropic-ai/claude-code` | The name posted versions are recorded under, and the npm link in the post; the version comes from the native `latest` release channel. Required even when `claude-code` is in `[watch] exclude` |
 | `[claudecode]`    | `github_repo`  | yes      | `anthropics/claude-code` | Required even when `claude-code` is in `[watch] exclude` |
 | `[drupal_security]` | `feed_url`   | no       | `https://www.drupal.org/security/all/rss.xml` | Override only; `https`, or `http` for `localhost`/loopback fixtures; no credentials, query string or fragment |
 | `[apple_releases]` | `feed_url`    | no       | `https://developer.apple.com/news/releases/rss/releases.rss` | Override only; same rules as `drupal_security.feed_url` |
@@ -280,7 +281,7 @@ No milestone has a due date.
 
 Already shipped:
 
-- Release watchers: Claude Code (npm and GitHub), Go (go.dev), PHP (php.net), PHP security advisories (GitHub API), Drupal security advisories (drupal.org RSS), iOS and macOS (Apple Developer releases RSS), and opt-in Ubuntu and Debian security advisories.
+- Release watchers: Claude Code (native release channel and GitHub), Go (go.dev), PHP (php.net), PHP security advisories (GitHub API), Drupal security advisories (drupal.org RSS), iOS and macOS (Apple Developer releases RSS), and opt-in Ubuntu and Debian security advisories.
 - Daily AI digest: the `daily` command fetches all configured feeds in parallel, dedupes against `articles_seen`, sends the new articles from the lookback window (48 hours by default) to Claude via `POST /v1/messages` for ranking and summaries, renders a MarkdownV2 post grouped by source, and splits it into chunks under Telegram's 4096-byte cap if needed.
 
 See [CHANGELOG.md](./CHANGELOG.md) for release notes.

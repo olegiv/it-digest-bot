@@ -8,15 +8,17 @@ import (
 	"github.com/olegiv/it-digest-bot/internal/releasewatch"
 )
 
-// Source turns the Claude Code npm/GitHub release checks into generic
-// releasewatch candidates.
+// Source turns the Claude Code release channel and GitHub release checks
+// into generic releasewatch candidates. Package (the npm package name) is
+// the releases_seen key and the npm link in the post; the version itself
+// comes from the release channel.
 type Source struct {
 	Package    string
 	GitHubRepo string
 
-	NPM    *NPMClient
-	GitHub *GitHubClient
-	Logger *slog.Logger
+	ReleaseChannel *ChannelClient
+	GitHub         *GitHubClient
+	Logger         *slog.Logger
 }
 
 func (s *Source) Name() string { return "claude-code" }
@@ -24,13 +26,12 @@ func (s *Source) Name() string { return "claude-code" }
 func (s *Source) Candidates(ctx context.Context) ([]releasewatch.Candidate, error) {
 	log := s.logger()
 
-	info, err := s.NPM.FetchLatest(ctx, s.Package)
+	version, err := s.ReleaseChannel.FetchLatest(ctx)
 	if err != nil {
 		return nil, err
 	}
-	log.Info("npm latest", "package", s.Package, "version", info.LatestVersion)
+	log.Info("claude code release channel", "channel", LatestChannel, "package", s.Package, "version", version)
 
-	version := info.LatestVersion
 	return []releasewatch.Candidate{{
 		Source:  s.Name(),
 		Package: s.Package,
@@ -45,9 +46,11 @@ func (s *Source) render(ctx context.Context, version string) (*releasewatch.Anno
 	log := s.logger()
 
 	// Cross-check against GitHub's "Latest release" marker before posting.
-	// npm's dist-tags.latest can flip backward (yank, dist-tag retraction) —
-	// requiring agreement with GitHub's deliberate maintainer toggle prevents
-	// announcing a version that gets demoted minutes later.
+	// The release channel can move backward (a pulled release) and usually
+	// runs ahead of the GitHub release whose notes the post carries;
+	// requiring agreement with GitHub's deliberate maintainer toggle avoids
+	// announcing a version that is withdrawn minutes later, and waits for
+	// its notes.
 	ghLatest, err := s.GitHub.FetchLatestRelease(ctx, s.GitHubRepo)
 	if err != nil {
 		if errors.Is(err, ErrReleaseNotFound) {
@@ -59,7 +62,7 @@ func (s *Source) render(ctx context.Context, version string) (*releasewatch.Anno
 
 	if ghLatest.Version != version {
 		return nil, releasewatch.Deferf(
-			"npm and github disagree on latest; npm=%s github=%s",
+			"release channel and github disagree on latest; channel=%s github=%s",
 			version,
 			ghLatest.Version,
 		)

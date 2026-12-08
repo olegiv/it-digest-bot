@@ -721,7 +721,7 @@ func TestClaudeCodeSourceWiring(t *testing.T) {
 	if !ok {
 		t.Fatalf("claudeCodeSource built %T", src)
 	}
-	if src.Package != "@example/cli" || src.GitHubRepo != "example/cli" || src.NPM == nil || src.GitHub == nil || src.Logger != log {
+	if src.Package != "@example/cli" || src.GitHubRepo != "example/cli" || src.ReleaseChannel == nil || src.GitHub == nil || src.Logger != log {
 		t.Errorf("claude-code source = %+v", src)
 	}
 }

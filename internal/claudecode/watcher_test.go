@@ -1,8 +1,9 @@
 package claudecode
 
 import (
+	"bytes"
 	"context"
-	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -30,13 +31,13 @@ func openStore(t *testing.T) *store.Store {
 func TestWatcherPostsNewRelease(t *testing.T) {
 	t.Parallel()
 
-	npmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"dist-tags":{"latest":"2.1.114"},"time":{"2.1.114":"2025-04-18T10:00:00Z"}}`)
+	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeBody(w, "2.1.114\n")
 	}))
-	defer npmSrv.Close()
+	defer chSrv.Close()
 
 	ghAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"html_url":"https://github.com/x/y/releases/tag/v2.1.114","body":"- new stuff","tag_name":"v2.1.114"}`)
+		writeBody(w, `{"html_url":"https://github.com/x/y/releases/tag/v2.1.114","body":"- new stuff","tag_name":"v2.1.114"}`)
 	}))
 	defer ghAPI.Close()
 
@@ -53,14 +54,14 @@ func TestWatcherPostsNewRelease(t *testing.T) {
 
 	st := openStore(t)
 	w := &Watcher{
-		Package:    "@anthropic-ai/claude-code",
-		GitHubRepo: "anthropics/claude-code",
-		Channel:    "@ch",
-		NPM:        NewNPMClient(testHTTP()).WithBaseURL(npmSrv.URL),
-		GitHub:     NewGitHubClient(testHTTP(), "").WithBaseURLs(ghAPI.URL, "unused"),
-		Bot:        telegram.New("tg-token", telegram.WithBaseURL(tgSrv.URL), telegram.WithHTTPClient(testHTTP())),
-		Releases:   st.Releases,
-		Posts:      st.Posts,
+		Package:        "@anthropic-ai/claude-code",
+		GitHubRepo:     "anthropics/claude-code",
+		Channel:        "@ch",
+		ReleaseChannel: NewChannelClient(testHTTP()).WithBaseURL(chSrv.URL),
+		GitHub:         NewGitHubClient(testHTTP(), "").WithBaseURLs(ghAPI.URL, "unused"),
+		Bot:            telegram.New("tg-token", telegram.WithBaseURL(tgSrv.URL), telegram.WithHTTPClient(testHTTP())),
+		Releases:       st.Releases,
+		Posts:          st.Posts,
 	}
 
 	res, err := w.Run(context.Background())
@@ -106,21 +107,21 @@ func TestWatcherPostsNewRelease(t *testing.T) {
 	}
 }
 
-// TestWatcherSkipsAlreadySeenAfterDistTagRollback reproduces the case
-// where releases_seen contains both the npm-current version V (older
+// TestWatcherSkipsAlreadySeenAfterChannelRollback reproduces the case
+// where releases_seen contains both the channel-current version V (older
 // posted_at) and a newer version V2 (more recent posted_at) — e.g. when
-// V2 was published, posted by us, and then npm's `latest` dist-tag was
-// rolled back to V (yanked release / dist-tag retraction). The watcher
-// must NOT re-post V: HasSeen looks up by (package, version), so the
-// fact that V2 is the most-recent row is irrelevant.
-func TestWatcherSkipsAlreadySeenAfterDistTagRollback(t *testing.T) {
+// V2 was published, posted by us, and then the release channel was
+// rolled back to V (pulled release). The watcher must NOT re-post V:
+// HasSeen looks up by (package, version), so the fact that V2 is the
+// most-recent row is irrelevant.
+func TestWatcherSkipsAlreadySeenAfterChannelRollback(t *testing.T) {
 	t.Parallel()
 
 	var ghCalls, tgCalls int32
-	npmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `{"dist-tags":{"latest":"2.1.119"},"time":{"2.1.119":"2026-04-24T00:00:00Z"}}`)
+	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeBody(w, "2.1.119\n")
 	}))
-	defer npmSrv.Close()
+	defer chSrv.Close()
 
 	ghAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&ghCalls, 1)
@@ -147,14 +148,14 @@ func TestWatcherSkipsAlreadySeenAfterDistTagRollback(t *testing.T) {
 	}
 
 	w := &Watcher{
-		Package:    pkg,
-		GitHubRepo: "anthropics/claude-code",
-		Channel:    "@ch",
-		NPM:        NewNPMClient(testHTTP()).WithBaseURL(npmSrv.URL),
-		GitHub:     NewGitHubClient(testHTTP(), "").WithBaseURLs(ghAPI.URL, "unused"),
-		Bot:        telegram.New("t", telegram.WithBaseURL(tgSrv.URL), telegram.WithHTTPClient(testHTTP())),
-		Releases:   st.Releases,
-		Posts:      st.Posts,
+		Package:        pkg,
+		GitHubRepo:     "anthropics/claude-code",
+		Channel:        "@ch",
+		ReleaseChannel: NewChannelClient(testHTTP()).WithBaseURL(chSrv.URL),
+		GitHub:         NewGitHubClient(testHTTP(), "").WithBaseURLs(ghAPI.URL, "unused"),
+		Bot:            telegram.New("t", telegram.WithBaseURL(tgSrv.URL), telegram.WithHTTPClient(testHTTP())),
+		Releases:       st.Releases,
+		Posts:          st.Posts,
 	}
 
 	res, err := w.Run(context.Background())
@@ -172,25 +173,28 @@ func TestWatcherSkipsAlreadySeenAfterDistTagRollback(t *testing.T) {
 	}
 }
 
-// TestWatcherSkipsWhenNpmAndGitHubDisagree exercises the agreement
-// guard introduced after the 2026-04-25 incident: npm published
-// 2.1.120 as `latest`, then rolled back to 2.1.119, but GitHub never
-// promoted 2.1.120 to its "Latest release" marker. The bot must defer
-// posting until both signals agree.
-func TestWatcherSkipsWhenNpmAndGitHubDisagree(t *testing.T) {
+// TestWatcherSkipsWhenChannelAndGitHubDisagree exercises the agreement
+// guard introduced after the 2026-04-25 incident, when npm published
+// 2.1.120 as `latest`, then rolled back to 2.1.119, and GitHub never
+// promoted 2.1.120 to its "Latest release" marker. The release channel
+// also runs ahead of GitHub on every release (2.1.340 against v2.1.339 on
+// 8 December 2026). The bot must defer posting until both signals agree,
+// and say why.
+func TestWatcherSkipsWhenChannelAndGitHubDisagree(t *testing.T) {
 	t.Parallel()
 
+	var logs bytes.Buffer
 	var tgCalls int32
-	npmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `{"dist-tags":{"latest":"2.1.120"},"time":{"2.1.120":"2026-04-25T00:00:00Z"}}`)
+	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeBody(w, "2.1.120\n")
 	}))
-	defer npmSrv.Close()
+	defer chSrv.Close()
 
 	ghAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/releases/latest") {
 			t.Errorf("watcher hit unexpected GitHub path: %s", r.URL.Path)
 		}
-		fmt.Fprint(w, `{"html_url":"https://github.com/anthropics/claude-code/releases/tag/v2.1.119","body":"- old","tag_name":"v2.1.119"}`)
+		writeBody(w, `{"html_url":"https://github.com/anthropics/claude-code/releases/tag/v2.1.119","body":"- old","tag_name":"v2.1.119"}`)
 	}))
 	defer ghAPI.Close()
 
@@ -202,14 +206,15 @@ func TestWatcherSkipsWhenNpmAndGitHubDisagree(t *testing.T) {
 
 	st := openStore(t)
 	w := &Watcher{
-		Package:    "@anthropic-ai/claude-code",
-		GitHubRepo: "anthropics/claude-code",
-		Channel:    "@ch",
-		NPM:        NewNPMClient(testHTTP()).WithBaseURL(npmSrv.URL),
-		GitHub:     NewGitHubClient(testHTTP(), "").WithBaseURLs(ghAPI.URL, "unused"),
-		Bot:        telegram.New("t", telegram.WithBaseURL(tgSrv.URL), telegram.WithHTTPClient(testHTTP())),
-		Releases:   st.Releases,
-		Posts:      st.Posts,
+		Package:        "@anthropic-ai/claude-code",
+		GitHubRepo:     "anthropics/claude-code",
+		Channel:        "@ch",
+		ReleaseChannel: NewChannelClient(testHTTP()).WithBaseURL(chSrv.URL),
+		GitHub:         NewGitHubClient(testHTTP(), "").WithBaseURLs(ghAPI.URL, "unused"),
+		Bot:            telegram.New("t", telegram.WithBaseURL(tgSrv.URL), telegram.WithHTTPClient(testHTTP())),
+		Releases:       st.Releases,
+		Posts:          st.Posts,
+		Logger:         slog.New(slog.NewJSONHandler(&logs, nil)),
 	}
 
 	res, err := w.Run(context.Background())
@@ -218,6 +223,9 @@ func TestWatcherSkipsWhenNpmAndGitHubDisagree(t *testing.T) {
 	}
 	if res.Posted {
 		t.Error("expected Posted=false on disagreement")
+	}
+	if want := "release channel and github disagree on latest; channel=2.1.120 github=2.1.119"; !strings.Contains(logs.String(), want) {
+		t.Errorf("deferral reason %q not logged:\n%s", want, logs.String())
 	}
 	if got := atomic.LoadInt32(&tgCalls); got != 0 {
 		t.Errorf("telegram calls = %d, want 0", got)
@@ -240,17 +248,17 @@ func TestWatcherSkipsWhenGitHubHasNoQualifyingRelease(t *testing.T) {
 	t.Parallel()
 
 	var tgCalls int32
-	npmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `{"dist-tags":{"latest":"2.1.120"},"time":{"2.1.120":"2026-04-25T00:00:00Z"}}`)
+	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeBody(w, "2.1.120\n")
 	}))
-	defer npmSrv.Close()
+	defer chSrv.Close()
 
 	ghAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/releases/latest"):
 			http.NotFound(w, r)
 		case strings.HasSuffix(r.URL.Path, "/repos/anthropics/claude-code"):
-			fmt.Fprint(w, `{"id":1,"name":"claude-code","full_name":"anthropics/claude-code"}`)
+			writeBody(w, `{"id":1,"name":"claude-code","full_name":"anthropics/claude-code"}`)
 		default:
 			t.Errorf("unexpected GitHub path: %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -266,14 +274,14 @@ func TestWatcherSkipsWhenGitHubHasNoQualifyingRelease(t *testing.T) {
 
 	st := openStore(t)
 	w := &Watcher{
-		Package:    "@anthropic-ai/claude-code",
-		GitHubRepo: "anthropics/claude-code",
-		Channel:    "@ch",
-		NPM:        NewNPMClient(testHTTP()).WithBaseURL(npmSrv.URL),
-		GitHub:     NewGitHubClient(testHTTP(), "").WithBaseURLs(ghAPI.URL, "unused"),
-		Bot:        telegram.New("t", telegram.WithBaseURL(tgSrv.URL), telegram.WithHTTPClient(testHTTP())),
-		Releases:   st.Releases,
-		Posts:      st.Posts,
+		Package:        "@anthropic-ai/claude-code",
+		GitHubRepo:     "anthropics/claude-code",
+		Channel:        "@ch",
+		ReleaseChannel: NewChannelClient(testHTTP()).WithBaseURL(chSrv.URL),
+		GitHub:         NewGitHubClient(testHTTP(), "").WithBaseURLs(ghAPI.URL, "unused"),
+		Bot:            telegram.New("t", telegram.WithBaseURL(tgSrv.URL), telegram.WithHTTPClient(testHTTP())),
+		Releases:       st.Releases,
+		Posts:          st.Posts,
 	}
 
 	res, err := w.Run(context.Background())
@@ -297,10 +305,10 @@ func TestWatcherErrorsOnInaccessibleGitHubRepo(t *testing.T) {
 	t.Parallel()
 
 	var tgCalls int32
-	npmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `{"dist-tags":{"latest":"2.1.120"},"time":{"2.1.120":"2026-04-25T00:00:00Z"}}`)
+	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeBody(w, "2.1.120\n")
 	}))
-	defer npmSrv.Close()
+	defer chSrv.Close()
 
 	ghAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
@@ -315,14 +323,14 @@ func TestWatcherErrorsOnInaccessibleGitHubRepo(t *testing.T) {
 
 	st := openStore(t)
 	w := &Watcher{
-		Package:    "@anthropic-ai/claude-code",
-		GitHubRepo: "anthropics/claude-code",
-		Channel:    "@ch",
-		NPM:        NewNPMClient(testHTTP()).WithBaseURL(npmSrv.URL),
-		GitHub:     NewGitHubClient(testHTTP(), "").WithBaseURLs(ghAPI.URL, "unused"),
-		Bot:        telegram.New("t", telegram.WithBaseURL(tgSrv.URL), telegram.WithHTTPClient(testHTTP())),
-		Releases:   st.Releases,
-		Posts:      st.Posts,
+		Package:        "@anthropic-ai/claude-code",
+		GitHubRepo:     "anthropics/claude-code",
+		Channel:        "@ch",
+		ReleaseChannel: NewChannelClient(testHTTP()).WithBaseURL(chSrv.URL),
+		GitHub:         NewGitHubClient(testHTTP(), "").WithBaseURLs(ghAPI.URL, "unused"),
+		Bot:            telegram.New("t", telegram.WithBaseURL(tgSrv.URL), telegram.WithHTTPClient(testHTTP())),
+		Releases:       st.Releases,
+		Posts:          st.Posts,
 	}
 
 	_, err := w.Run(context.Background())

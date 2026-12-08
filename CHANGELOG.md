@@ -19,6 +19,17 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   advisory other than a PSA carries the field still points at markup
   drift, so that logs one warning per run
   ([#44](https://github.com/olegiv/it-digest-bot/issues/44)).
+- Claude Code releases are announced again. `digest watch` read the
+  version from npm's `latest` dist-tag, which stayed at 2.1.337 from 4
+  December while 2.1.339 and 2.1.340 reached the native release channel
+  that `claude update` installs from (and npm's `next` tag), so neither
+  was announced. The watcher now reads
+  `https://downloads.claude.ai/claude-code-releases/latest` and still
+  posts a version only once GitHub's latest release names it. After the
+  upgrade the newest version is posted when GitHub has its release;
+  versions in between are not announced. `[claudecode] npm_package` stays:
+  it is the name posted versions are recorded under, and the npm link in
+  the post ([#46](https://github.com/olegiv/it-digest-bot/issues/46)).
 
 ## [0.6.0] — 2026-12-07
 

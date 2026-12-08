@@ -20,12 +20,12 @@ type Watcher struct {
 	GitHubRepo string
 	Channel    string
 
-	NPM      *NPMClient
-	GitHub   *GitHubClient
-	Bot      *telegram.Bot
-	Releases *store.Releases
-	Posts    *store.Posts
-	Logger   *slog.Logger
+	ReleaseChannel *ChannelClient
+	GitHub         *GitHubClient
+	Bot            *telegram.Bot
+	Releases       *store.Releases
+	Posts          *store.Posts
+	Logger         *slog.Logger
 
 	// DryRun, when true, prints the rendered message to DryOut instead
 	// of sending to Telegram, and skips the releases_seen + posts_log
@@ -46,11 +46,11 @@ type Result struct {
 // error so callers can log more detail.
 func (w *Watcher) Run(ctx context.Context) (*Result, error) {
 	source := &Source{
-		Package:    w.Package,
-		GitHubRepo: w.GitHubRepo,
-		NPM:        w.NPM,
-		GitHub:     w.GitHub,
-		Logger:     w.Logger,
+		Package:        w.Package,
+		GitHubRepo:     w.GitHubRepo,
+		ReleaseChannel: w.ReleaseChannel,
+		GitHub:         w.GitHub,
+		Logger:         w.Logger,
 	}
 	runner := &releasewatch.Runner{
 		Sources:  []releasewatch.Source{source},

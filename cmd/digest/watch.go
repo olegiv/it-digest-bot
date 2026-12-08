@@ -215,14 +215,14 @@ func watchSources(cfg *config.Config, h *httpx.Client, log *slog.Logger) []relea
 	return sources
 }
 
-// claudeCodeSource wires the Claude Code npm/GitHub release source.
+// claudeCodeSource wires the Claude Code release-channel/GitHub source.
 func claudeCodeSource(cfg *config.Config, h *httpx.Client, log *slog.Logger) releasewatch.Source {
 	return &claudecode.Source{
-		Package:    cfg.ClaudeCode.NPMPackage,
-		GitHubRepo: cfg.ClaudeCode.GitHubRepo,
-		NPM:        claudecode.NewNPMClient(h),
-		GitHub:     claudecode.NewGitHubClient(h, cfg.ClaudeCode.GitHubToken),
-		Logger:     log,
+		Package:        cfg.ClaudeCode.NPMPackage,
+		GitHubRepo:     cfg.ClaudeCode.GitHubRepo,
+		ReleaseChannel: claudecode.NewChannelClient(h),
+		GitHub:         claudecode.NewGitHubClient(h, cfg.ClaudeCode.GitHubToken),
+		Logger:         log,
 	}
 }
 
