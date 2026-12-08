@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-08
+
+### Upgrade notes
+
+- **No config change is needed.** Keep `[claudecode] npm_package` as it
+  is: it is the name posted Claude Code versions are recorded under, and
+  changing it would repost the current version.
+- **Build with Go 1.27.5 or newer**, the version in `go.mod`. With
+  `GOTOOLCHAIN=auto` an older local Go downloads it.
+- **`make deploy` from the `v0.6.1` tag is enough.** No file under
+  `deploy/` changed, so there is no need to rerun `deploy/install.sh`.
+- **Expect one Claude Code post after the upgrade.** The first hourly
+  `digest watch` run posts the newest version on the native channel
+  (2.1.340 at the time of writing) once GitHub has its release; the
+  server must reach `https://downloads.claude.ai`.
+
 ### Fixed
 
 - A Drupal security advisory without "Affected versions" no longer logs
@@ -15,9 +31,9 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   field out of some advisories, both for unsupported projects and for
   some ordinary ones. Such advisories were already posted correctly; one
   is now logged once at Info when it is posted, and the run's summary
-  line shows how many non-PSA advisories carry the field. A feed where no
-  advisory other than a PSA carries the field still points at markup
-  drift, so that logs one warning per run
+  line shows how many non-PSA advisories carry the field (audit
+  DRUPAL-001). A feed where no advisory other than a PSA carries the
+  field still points at markup drift, so that logs one warning per run
   ([#44](https://github.com/olegiv/it-digest-bot/issues/44)).
 - Claude Code releases are announced again. `digest watch` read the
   version from npm's `latest` dist-tag, which stayed at 2.1.337 from 4
@@ -38,7 +54,8 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   bot decodes JSON from upstream APIs and talks HTTP with them. The Go
   vulnerability database did not list these fixes yet on release day,
   so govulncheck reported nothing for builds with 1.27.4. Build
-  environments now require Go 1.27.5.
+  environments now require Go 1.27.5
+  ([#47](https://github.com/olegiv/it-digest-bot/issues/47)).
 - `golang.org/x/net` updated to `v0.64.0`. `modernc.org/libc` and
   `modernc.org/memory` stay at the exact versions `modernc.org/sqlite`
   v1.64.0 requires.
@@ -748,7 +765,8 @@ Initial public release.
 - Full local security audit, all actionable findings (1 HIGH, 4 MEDIUM, 4 LOW)
   closed in source before the initial release.
 
-[Unreleased]: https://github.com/olegiv/it-digest-bot/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/olegiv/it-digest-bot/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/olegiv/it-digest-bot/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/olegiv/it-digest-bot/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/olegiv/it-digest-bot/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/olegiv/it-digest-bot/compare/v0.4.0...v0.4.1
