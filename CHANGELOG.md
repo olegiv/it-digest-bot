@@ -31,6 +31,18 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   it is the name posted versions are recorded under, and the npm link in
   the post ([#46](https://github.com/olegiv/it-digest-bot/issues/46)).
 
+### Security
+
+- Go updated to `1.27.5`, released on 8 December 2026 with security
+  fixes to `encoding/json`, `mime`, `mime/multipart` and `net/http`; the
+  bot decodes JSON from upstream APIs and talks HTTP with them. The Go
+  vulnerability database did not list these fixes yet on release day,
+  so govulncheck reported nothing for builds with 1.27.4. Build
+  environments now require Go 1.27.5.
+- `golang.org/x/net` updated to `v0.64.0`. `modernc.org/libc` and
+  `modernc.org/memory` stay at the exact versions `modernc.org/sqlite`
+  v1.64.0 requires.
+
 ## [0.6.0] — 2026-12-07
 
 ### Upgrade notes
