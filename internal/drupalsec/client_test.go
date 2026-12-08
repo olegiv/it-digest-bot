@@ -70,6 +70,35 @@ const edgeItems = `<item>
 <guid isPermaLink="false">8000004 at https://www.drupal.org</guid>
 </item>`
 
+// psaItem is a public service announcement, which carries no project fields.
+const psaItem = `<item>
+<title>Upcoming critical Drupal core releases - PSA-2026-11-16</title>
+<link>https://www.drupal.org/psa-2026-11-16</link>
+<description>&lt;p&gt;Notice.&lt;/p&gt;</description>
+<pubDate>Mon, 16 Nov 2026 16:00:00 +0000</pubDate>
+<guid isPermaLink="false">9000010 at https://www.drupal.org</guid>
+</item>`
+
+// withoutAffectedVersions returns handcraftedItem as SA-CONTRIB-2026-<id>
+// with only its "Affected versions" field removed, like an ordinary advisory
+// that drupal.org publishes without the field (SA-CONTRIB-2026-237).
+func withoutAffectedVersions(t *testing.T, id string) string {
+	t.Helper()
+	const (
+		start = `&lt;div class=&quot;field field-name-field-affected-versions`
+		end   = `&lt;div class=&quot;field field-name-field-sa-cve`
+	)
+	i, j := strings.Index(handcraftedItem, start), strings.Index(handcraftedItem, end)
+	if i < 0 || j < i {
+		t.Fatal("handcraftedItem lost its affected-versions or CVE field")
+	}
+	return strings.NewReplacer(
+		"SA-CONTRIB-2026-901", "SA-CONTRIB-2026-"+id,
+		"sa-contrib-2026-901", "sa-contrib-2026-"+id,
+		"9000001 at", "9001"+id+" at",
+	).Replace(handcraftedItem[:i] + handcraftedItem[j:])
+}
+
 func feedWith(items ...string) []byte {
 	return []byte(feedHead + strings.Join(items, "\n") + feedTail)
 }
@@ -153,6 +182,7 @@ func TestParseFeedLiveCritical(t *testing.T) {
 	assertEq(t, "RiskScore", a.RiskScore, "16/25")
 	assertEq(t, "ProjectName", a.ProjectName, "Tawk.to - Live chat application")
 	assertEq(t, "ProjectMachineName", a.ProjectMachineName, "tawk_to")
+	assertEq(t, "AffectedVersions", a.AffectedVersions, "<3.0.4")
 }
 
 func TestParseFeedLiveCore(t *testing.T) {
@@ -294,14 +324,24 @@ func TestAdvisoryMissingFields(t *testing.T) {
 	for _, a := range edge {
 		byVersion[a.Version()] = a.MissingFields()
 	}
-	if got := strings.Join(byVersion["SA-CONTRIB-2026-802"], ","); got != "published,project,risk,vulnerability,affected_versions,solution" {
+	if got := strings.Join(byVersion["SA-CONTRIB-2026-802"], ","); got != "published,project,risk,vulnerability,solution" {
 		t.Errorf("empty-description item missing = %q", got)
 	}
 	if got := strings.Join(byVersion["nid-8000003"], ","); !strings.HasPrefix(got, "id,") {
 		t.Errorf("unrecognised-id item missing = %q, want id first", got)
 	}
-	if got := byVersion["SA-CONTRIB-2026-902"]; len(got) != 5 || got[0] != "project" {
+	if got := byVersion["SA-CONTRIB-2026-902"]; len(got) != 4 || got[0] != "project" {
 		t.Errorf("unstructured item missing = %v", got)
+	}
+
+	// drupal.org leaves affected versions out of some advisories; that alone
+	// is not markup drift.
+	noVersions := parseOK(t, feedWith(withoutAffectedVersions(t, "903")))
+	if len(noVersions) != 1 || noVersions[0].ID != "SA-CONTRIB-2026-903" || noVersions[0].AffectedVersions != "" {
+		t.Fatalf("advisory without affected versions = %+v", noVersions)
+	}
+	if got := noVersions[0].MissingFields(); len(got) > 0 {
+		t.Errorf("advisory without affected versions reports missing fields %v", got)
 	}
 
 	psa := &Advisory{ID: "PSA-2026-01-01", Title: "t"}
@@ -450,7 +490,8 @@ func TestClientFetch(t *testing.T) {
 		gotAccept = r.Header.Get("Accept")
 		gotUA = r.Header.Get("User-Agent")
 		w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
-		fmt.Fprint(w, liveFeedXML)
+		// A failed write makes Fetch return an error.
+		_, _ = fmt.Fprint(w, liveFeedXML)
 	}))
 	defer srv.Close()
 
@@ -505,7 +546,8 @@ func TestClientFetchErrors(t *testing.T) {
 	t.Run("malformed feed", func(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			fmt.Fprint(w, "<rss><channel><item><title>broken")
+			// A short body fits the response buffer, so this write cannot fail.
+			_, _ = fmt.Fprint(w, "<rss><channel><item><title>broken")
 		}))
 		defer srv.Close()
 		_, _, err := NewClient(testHTTP()).SetFeedURL(srv.URL).Fetch(context.Background())
@@ -517,7 +559,8 @@ func TestClientFetchErrors(t *testing.T) {
 	t.Run("cancelled context", func(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			fmt.Fprint(w, liveFeedXML)
+			// Never reached: the context is cancelled before the request is sent.
+			_, _ = fmt.Fprint(w, liveFeedXML)
 		}))
 		defer srv.Close()
 		ctx, cancel := context.WithCancel(context.Background())

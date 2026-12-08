@@ -301,6 +301,11 @@ func (a *Advisory) Kind() Kind { return KindFromID(a.ID) }
 // but this advisory lacks. A non-empty result means the feed markup has
 // drifted from what parseDescription and ParseAdvisoryID expect; the post
 // still goes out with what was parsed, so callers should log it.
+//
+// Affected versions are not in this list: drupal.org leaves the field out of
+// some advisories, both unsupported-project ones (SA-CONTRIB-2026-371) and
+// ordinary ones with a fixed release (SA-CONTRIB-2026-237). Source.Candidates
+// checks for it across the whole feed instead.
 func (a *Advisory) MissingFields() []string {
 	var missing []string
 	if a.ID == "" {
@@ -316,7 +321,6 @@ func (a *Advisory) MissingFields() []string {
 		{"project", a.ProjectName},
 		{"risk", a.RiskLabel},
 		{"vulnerability", a.Vulnerability},
-		{"affected_versions", a.AffectedVersions},
 		{"solution", a.Solution},
 	} {
 		if f.value == "" {
