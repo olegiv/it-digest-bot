@@ -49,7 +49,7 @@ type ReleaseNotes struct {
 // version GitHub considers "Latest" (excludes prereleases and drafts),
 // plus its notes body and html URL. The watcher uses this as a
 // deliberate "release is officially shipped" signal that's harder to
-// flip than npm's dist-tags.latest.
+// flip than the release channel.
 type LatestRelease struct {
 	Version    string // tag_name with leading "v" stripped
 	Body       string

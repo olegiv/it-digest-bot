@@ -39,6 +39,11 @@ exclude = [
   # "debian-security",
 ]
 
+# Claude Code releases. The version comes from the native installer's
+# "latest" release channel (what `claude update` installs) and is posted
+# once GitHub's latest release names it. npm_package is the name posted
+# versions are recorded under and the npm link in the post: changing it
+# would repost the current version.
 [claudecode]
 npm_package = "@anthropic-ai/claude-code"
 github_repo = "anthropics/claude-code"
