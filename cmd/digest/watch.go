@@ -21,6 +21,7 @@ import (
 	"github.com/olegiv/it-digest-bot/internal/phpsec"
 	"github.com/olegiv/it-digest-bot/internal/releasewatch"
 	"github.com/olegiv/it-digest-bot/internal/store"
+	"github.com/olegiv/it-digest-bot/internal/suryphp"
 	"github.com/olegiv/it-digest-bot/internal/telegram"
 )
 
@@ -28,7 +29,7 @@ func newWatchCmd(flags *rootFlags) *cobra.Command {
 	var dryRun bool
 	cmd := &cobra.Command{
 		Use:   "watch",
-		Short: "Check Claude Code, Go, PHP, iOS/macOS releases plus Drupal, PHP, Ubuntu and Debian security advisories and post them",
+		Short: "Check Claude Code, Go, PHP, iOS/macOS releases and SURY PHP packages for Debian 13 plus Drupal, PHP, Ubuntu and Debian security advisories and post them",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			cfg, log, err := loadConfigAndLogger(flags.configPath, "watch")
@@ -135,6 +136,9 @@ func watchSourceDefs() []watchSourceDef {
 		{name: gorelease.PackageKey, build: goReleaseSource},
 		{name: phprelease.PackageKey, build: phpReleaseSource},
 		{name: phpsec.PackageKey, build: phpSecuritySource, security: true},
+		{name: suryphp.PackageKey, build: func(_ *config.Config, h *httpx.Client, log *slog.Logger) releasewatch.Source {
+			return suryphp.NewSource(h, log)
+		}},
 		{name: drupalsec.PackageKey, build: drupalSecuritySource, security: true},
 	}
 	for _, p := range applerelease.Platforms {

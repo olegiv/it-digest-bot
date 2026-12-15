@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Added
+
+- `digest watch` tracks SURY PHP source packages for Debian 13 by default
+  ([#51](https://github.com/olegiv/it-digest-bot/issues/51)). The first run
+  posts one baseline notice. Subsequent runs group changed branches into
+  one post with full revisions, changelog highlights and security references.
+  Add `"sury-php"` to `[watch] exclude` to skip it. Older binaries reject
+  that ID, so remove it before rolling back.
+
 ## [0.6.1] — 2026-12-08
 
 ### Upgrade notes

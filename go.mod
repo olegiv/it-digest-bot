@@ -4,8 +4,10 @@ go 1.27.5
 
 require (
 	github.com/BurntSushi/toml v1.6.0
+	github.com/knqyf263/go-deb-version v0.0.0-20241115132648-6f4aee6ccd23
 	github.com/mmcdole/gofeed v1.7.0
 	github.com/spf13/cobra v1.10.2
+	github.com/ulikunitz/xz v0.5.18
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
 	modernc.org/sqlite v1.64.0

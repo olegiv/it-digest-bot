@@ -48,7 +48,7 @@ func TestConfigCheckWatchExclude(t *testing.T) {
 	}{
 		"no watch section": {"", []string{
 			"  watch.exclude        = none\n",
-			"  watch.runs           = claude-code, go, php, php-security, drupal-security, ios, macos\n",
+			"  watch.runs           = claude-code, go, php, php-security, sury-php, drupal-security, ios, macos\n",
 			"  ubuntu_security      = disabled (no packages)\n",
 		}},
 		"empty list": {excludeTOML(), []string{
@@ -56,7 +56,7 @@ func TestConfigCheckWatchExclude(t *testing.T) {
 		}},
 		"ubuntu and php excluded": {excludeTOML("php", " ubuntu-security ") + distroPackages, []string{
 			"  watch.exclude        = php, ubuntu-security\n",
-			"  watch.runs           = claude-code, go, php-security, drupal-security, ios, macos, debian-security\n",
+			"  watch.runs           = claude-code, go, php-security, sury-php, drupal-security, ios, macos, debian-security\n",
 			"  ubuntu_security      = noble, 1 packages (excluded by watch.exclude)\n",
 			"  debian_security      = 1 packages\n",
 		}},
@@ -96,9 +96,9 @@ func TestConfigCheckWarnsWhenNoSourceRuns(t *testing.T) {
 	t.Setenv(config.EnvTelegramBotToken, "tg-stub")
 	t.Setenv(config.EnvAnthropicAPIKey, "anthropic-stub")
 	// The distro sources have no package lists, so excluding the other
-	// seven leaves nothing to run.
+	// eight leaves nothing to run.
 	out, errOut, err := runConfigCheck(t, checkConfig(t, excludeTOML(
-		"claude-code", "go", "php", "php-security", "drupal-security", "ios", "macos")))
+		"claude-code", "go", "php", "php-security", "sury-php", "drupal-security", "ios", "macos")))
 	if err != nil {
 		t.Fatal(err)
 	}
