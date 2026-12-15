@@ -102,6 +102,13 @@ Both `telegram.New` and `news.NewFeedFetcher` unconditionally install their own 
 - Link implementation PRs to issues. Use `Closes #123` only when the PR completes that issue; use `Refs #123` for partial work. Keep planning in issues rather than duplicate draft Project cards.
 - Preserve agreed priorities and release scope. Use the [release milestones](https://github.com/olegiv/it-digest-bot/milestones), and leave start dates, target dates and milestone due dates empty until explicitly agreed.
 
+### GitHub issue creation
+
+- Before creating any GitHub issue, read every page of the target repository's labels and enabled issue types. Use their exact names.
+- Always set both the native GitHub **Type** and **Labels** on the issue at creation. Pair defects with `Bug` and `bug`, new functionality with `Feature` and `enhancement`, and maintenance with `Task` and `maintenance`. For other work, use `Task` and the best matching category label. Add all applicable area and cross-cutting labels, such as `area: watchers`, `dependencies`, or `security`.
+- If the creation tool omits either field, immediately update the same issue through the GitHub API. Read the issue back and verify its type and labels before updating the Project. Correct any mismatch and verify again.
+- If no suitable option exists or permissions prevent an update, report the gap. Ask before creating new labels or types.
+
 ## Shared Claude Code tooling
 
 Shared agents, commands and hooks live in the `olegiv/claude-code-support-tools` git submodule at `.claude/shared` and surface through relative symlinks under `.claude/agents/`, `.claude/commands/` and `.claude/hooks/` (the Go toolchain and `go test` hooks in `.claude/settings.json`). Run `git submodule update --init` after cloning, or the symlinks dangle and the hooks silently do nothing. Treat the symlinked files as read-only — edits belong upstream; bump the pinned commit with `git submodule update --remote .claude/shared` and commit the new pointer. `.claude/settings.local.json` is personal and gitignored.
