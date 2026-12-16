@@ -76,6 +76,10 @@ type Candidate struct {
 	// It takes no send slot and is not rendered.
 	Expired string
 	Render  RenderFunc
+
+	// Set by Runner after filtering a GroupedSource. One send and one
+	// result represent all these rows, recorded together after success.
+	group []store.SeenRelease
 }
 
 // Seeder is an optional Source extension for upstreams whose listing is a
@@ -98,6 +102,13 @@ type Candidate struct {
 type Seeder interface {
 	SeedPackage() string
 	SeedNotice(ctx context.Context, cands []Candidate) (*Announcement, error)
+}
+
+// GroupedSource renders the unseen versions of one seeded package together.
+// Candidates supply identities and URLs only. History is newest first.
+type GroupedSource interface {
+	Seeder
+	RenderGroup(ctx context.Context, unseen []Candidate, history []string) (*Announcement, error)
 }
 
 // Announcement is the fully rendered output for an unseen candidate.
@@ -252,6 +263,13 @@ func (r *Runner) Run(ctx context.Context) (*Result, error) {
 			}
 		}
 
+		if group, ok := source.(GroupedSource); ok {
+			candidates, err = r.groupUnseen(ctx, group, candidates, res)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("group %s: %w", sourceName, err))
+				continue
+			}
+		}
 		for _, cand := range candidates {
 			item, attempted, err := r.handleCandidate(ctx, cand, attempts >= limit, log)
 			res.Items = append(res.Items, item)
@@ -275,17 +293,52 @@ func (r *Runner) Run(ctx context.Context) (*Result, error) {
 	return res, errors.Join(errs...)
 }
 
+// groupUnseen runs after seedIfFirstRun has validated the package and
+// versions. Keep the expensive group render behind the usual send cap.
+func (r *Runner) groupUnseen(ctx context.Context, source GroupedSource, candidates []Candidate, res *Result) ([]Candidate, error) {
+	history, err := r.Releases.Versions(ctx, source.SeedPackage())
+	if err != nil {
+		return nil, fmt.Errorf("load group history: %w", err)
+	}
+	seen := make(map[string]bool, len(history))
+	for _, version := range history {
+		seen[version] = true
+	}
+	var unseen []Candidate
+	var rows []store.SeenRelease
+	for _, c := range candidates {
+		if seen[c.Version] {
+			res.Items = append(res.Items, ItemResult{Source: c.Source, Package: c.Package, Version: c.Version, Outcome: OutcomeSeen})
+			continue
+		}
+		unseen = append(unseen, c)
+		rows = append(rows, store.SeenRelease{Package: c.Package, Version: c.Version, ReleaseURL: c.URL})
+	}
+	if len(unseen) == 0 {
+		return nil, nil
+	}
+	first := unseen[0]
+	first.group = rows
+	first.Render = func(ctx context.Context) (*Announcement, error) {
+		return source.RenderGroup(ctx, unseen, history)
+	}
+	return []Candidate{first}, nil
+}
+
 // validateCandidate rejects candidates that cannot be posted or recorded.
 // Both the per-candidate path and the seed path use it, so an empty version
 // can never reach releases_seen (SQLite NOT NULL accepts "").
-func validateCandidate(cand Candidate) error {
+func validateCandidate(cand Candidate, grouped bool) error {
 	if cand.Package == "" {
 		return errors.New("release candidate package is required")
 	}
 	if cand.Version == "" {
 		return fmt.Errorf("release candidate %s: version is required", cand.Package)
 	}
-	if cand.Render == nil {
+	if grouped && cand.Expired != "" {
+		return fmt.Errorf("grouped candidate %s %s cannot expire", cand.Package, cand.Version)
+	}
+	if !grouped && cand.Render == nil {
 		return fmt.Errorf("release candidate %s %s: render func is required", cand.Package, cand.Version)
 	}
 	return nil
@@ -300,7 +353,7 @@ func (r *Runner) handleCandidate(ctx context.Context, cand Candidate, limitReach
 		Package: cand.Package,
 		Version: cand.Version,
 	}
-	if err := validateCandidate(cand); err != nil {
+	if err := validateCandidate(cand, false); err != nil {
 		return item, false, err
 	}
 
@@ -367,7 +420,12 @@ func (r *Runner) handleCandidate(ctx context.Context, cand Candidate, limitReach
 	// The message is out: record it even if the run is being stopped.
 	recCtx, cancel := store.AfterSend(ctx)
 	defer cancel()
-	if err := r.Releases.RecordSeen(recCtx, cand.Package, cand.Version, msgID, ann.ReleaseURL); err != nil {
+	if len(cand.group) > 0 {
+		err = r.Releases.RecordSeenBatch(recCtx, cand.group, msgID)
+	} else {
+		err = r.Releases.RecordSeen(recCtx, cand.Package, cand.Version, msgID, ann.ReleaseURL)
+	}
+	if err != nil {
 		return item, true, fmt.Errorf("record release %s %s: %w", cand.Package, cand.Version, err)
 	}
 	item.Outcome = OutcomePosted // sent and recorded; a failed record stays OutcomeError with the message id
@@ -422,8 +480,9 @@ func (r *Runner) seedIfFirstRun(ctx context.Context, seeder Seeder, sourceName s
 	if pkg == "" {
 		return false, errors.New("seed package is required")
 	}
+	_, grouped := seeder.(GroupedSource)
 	for _, cand := range cands {
-		if err := validateCandidate(cand); err != nil {
+		if err := validateCandidate(cand, grouped); err != nil {
 			return false, err
 		}
 		if cand.Package != pkg {

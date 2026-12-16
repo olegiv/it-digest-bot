@@ -1079,3 +1079,46 @@ func restoreReleaseWrites(t *testing.T, st *store.Store) {
 		t.Fatalf("drop failing trigger: %v", err)
 	}
 }
+
+type groupedFeed struct {
+	fakeSeeder
+	renders int
+}
+
+func (g *groupedFeed) RenderGroup(_ context.Context, cands []Candidate, history []string) (*Announcement, error) {
+	g.renders++
+	if len(cands) != 2 || cands[0].Version != "2" || cands[1].Version != "3" || len(history) != 1 || history[0] != "1" {
+		return nil, fmt.Errorf("unexpected group %v history %v", cands, history)
+	}
+	return &Announcement{Text: "two updates"}, nil
+}
+
+func TestRunnerGroupedCapAndAfterSend(t *testing.T) {
+	t.Parallel()
+	st := openStore(t)
+	if err := st.Releases.RecordSeen(t.Context(), "pkg", "1", 1, ""); err != nil {
+		t.Fatal(err)
+	}
+	group := &groupedFeed{fakeSeeder: fakeSeeder{pkg: "pkg", fakeSource: fakeSource{name: "group", candidates: seedCandidates("group", "pkg", "1", "2", "3")}}}
+	bot := &fakeSender{}
+	r := Runner{
+		Sources:        []Source{fakeSource{name: "first", candidates: []Candidate{candidate("first", "other", "1")}}, group},
+		MaxPostsPerRun: 1, Bot: bot, Releases: st.Releases, Posts: st.Posts,
+	}
+	res, err := r.Run(t.Context())
+	if err != nil || res.CappedCount() != 1 || group.renders != 0 || bot.calls != 1 {
+		t.Fatalf("cap: %+v, %v", res, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	bot.onSend = cancel
+	res, err = r.Run(ctx)
+	if err != nil || res.PostedCount() != 1 || bot.calls != 2 || group.renders != 1 {
+		t.Fatalf("group: %+v, %v", res, err)
+	}
+	for _, v := range []string{"2", "3"} {
+		if ok, err := st.Releases.HasSeen(t.Context(), "pkg", v); err != nil || !ok {
+			t.Fatalf("version %s missing after cancellation: %v", v, err)
+		}
+	}
+}

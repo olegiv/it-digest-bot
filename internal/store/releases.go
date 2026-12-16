@@ -23,6 +23,29 @@ type Release struct {
 // ErrNotFound is returned when a lookup finds no matching row.
 var ErrNotFound = errors.New("not found")
 
+// Versions returns a package's history newest first. A grouped source can
+// have many branches under one package key, each with its own baseline.
+func (r *Releases) Versions(ctx context.Context, pkg string) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT version FROM releases_seen
+		WHERE package = ? ORDER BY posted_at DESC, rowid DESC`, pkg)
+	if err != nil {
+		return nil, fmt.Errorf("query version history: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var versions []string
+	for rows.Next() {
+		var version string
+		if err := rows.Scan(&version); err != nil {
+			return nil, fmt.Errorf("scan version history: %w", err)
+		}
+		versions = append(versions, version)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read version history: %w", err)
+	}
+	return versions, nil
+}
+
 // HasSeen reports whether (package, version) is already recorded in
 // releases_seen. This is the correct guard for the watcher's "have we
 // already posted this version?" check — unlike GetLatestSeen, it is not

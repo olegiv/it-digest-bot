@@ -32,6 +32,7 @@ exclude = [
   # "go",
   # "php",
   # "php-security",
+  # "sury-php",
   # "drupal-security",
   # "ios",
   # "macos",
@@ -78,6 +79,10 @@ github_repo = "anthropics/claude-code"
 [php]
 # releases_url   = "https://www.php.net/releases/active.php"
 # advisories_url = "https://api.github.com/repos/php/php-src/security-advisories"
+
+# sury-php runs by default. It tracks full PHP source package revisions in
+# SURY for Debian 13 (trixie). The first run posts one baseline notice.
+# Uncomment "sury-php" in [watch] exclude above to skip this repository.
 
 # Ubuntu and Debian security advisories for the software your web servers
 # run. Opt-in: each source runs only when `packages` lists source package

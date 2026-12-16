@@ -185,6 +185,7 @@ var wantWatchSources = []string{
 	"go/go",
 	"php/php",
 	"php-security/php-security",
+	"sury-php/sury-php",
 	"drupal-security/drupal-security",
 	"ios/ios",
 	"macos/macos",
@@ -233,8 +234,8 @@ func TestWatchSources(t *testing.T) {
 	// Without package lists the opt-in distro sources do not run.
 	var plain config.Config
 	plain.ClaudeCode = cfg.ClaudeCode
-	if got := sourcePairs(t, watchSources(&plain, httpx.New(), slog.New(slog.DiscardHandler))); !slices.Equal(got, wantWatchSources[:7]) {
-		t.Errorf("default sources = %v, want %v", got, wantWatchSources[:7])
+	if got := sourcePairs(t, watchSources(&plain, httpx.New(), slog.New(slog.DiscardHandler))); !slices.Equal(got, wantWatchSources[:8]) {
+		t.Errorf("default sources = %v, want %v", got, wantWatchSources[:8])
 	}
 }
 
@@ -274,8 +275,8 @@ func TestWatchSourcesExcluded(t *testing.T) {
 	plain.Watch.Exclude = []string{ubuntuSecurityID}
 	var logs strings.Builder
 	got := sourcePairs(t, watchSources(&plain, httpx.New(), slog.New(slog.NewTextHandler(&logs, nil))))
-	if !slices.Equal(got, wantWatchSources[:7]) {
-		t.Errorf("sources = %v, want %v", got, wantWatchSources[:7])
+	if !slices.Equal(got, wantWatchSources[:8]) {
+		t.Errorf("sources = %v, want %v", got, wantWatchSources[:8])
 	}
 	if !strings.Contains(logs.String(), `level=WARN msg="watch source excluded" source=ubuntu-security`) {
 		t.Errorf("no excluded log line:\n%s", logs.String())
@@ -518,7 +519,7 @@ feed_url = "` + servers[debianSecurityID].url + `"
 	}
 
 	t.Run("php-security excluded", func(t *testing.T) {
-		out, db, err := run(t, "claude-code", "go", "php-security")
+		out, db, err := run(t, "claude-code", "go", "php-security", "sury-php")
 		// Not fatal: the checks below show what an exclusion bug did.
 		if err != nil {
 			t.Errorf("watch --dry-run: %v", err)
@@ -590,7 +591,7 @@ feed_url = "` + servers[debianSecurityID].url + `"
 
 // TestWatchExcludeRealRuns runs `digest watch` for real (not a dry run),
 // with Telegram answered by the network guard, against one database twice.
-// The first run excludes six sources: only the three that ran may record
+// The first run excludes seven sources: only the three that ran may record
 // anything, in releases_seen and posts_log. The second run drops
 // php-security from the list: it resumes with its first-run notice, and
 // nothing that ran before is posted again.
@@ -603,7 +604,7 @@ func TestWatchExcludeRealRuns(t *testing.T) {
 	// The excluded sources that have a URL override get working local
 	// upstreams too, so a broken exclusion would record their rows;
 	// claude-code and go would show up in the network guard instead.
-	excluded := []string{claudeCodeID, "go", "php-security", "drupal-security", "ios", "macos"}
+	excluded := []string{claudeCodeID, "go", "php-security", "sury-php", "drupal-security", "ios", "macos"}
 	urls := `
 [php]
 releases_url = "` + countingServer(t, []byte(phpActiveJSON)).url + `"

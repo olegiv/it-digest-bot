@@ -59,6 +59,7 @@ Both flows share `internal/store` (SQLite via `modernc.org/sqlite`, no CGO), `in
 - `internal/applerelease` — Apple Developer releases RSS source for stable iOS/macOS: feed client + title/notes-link parser (`client.go`), MarkdownV2 formatter (`format.go`), per-platform `Source` + `Seeder` (`source.go`). No LLM.
 - `internal/phprelease` — php.net active-branches JSON client + parser (`client.go`), MarkdownV2 formatter (`format.go`), `Source` + `Seeder` (`source.go`). Post links are rebuilt from the validated version, never taken from the response. No LLM.
 - `internal/phpsec` — GitHub `php/php-src` security advisories client + parser (`client.go`), MarkdownV2 formatter with capped, plain-escaped fields; `scheme://` and `www.` links in the summary and excerpt are removed by `telegram.StripBareLinks` except https php.net / github.com/php links (`format.go`), `Source` + `Seeder` (`source.go`; an empty advisory list is an error, so the first-run baseline is only taken from a real list). No LLM.
+- `internal/suryphp` — Debian 13 SURY PHP source revisions (`sury-php`, enabled by default). The first run seeds each branch. Later runs use `releasewatch.GroupedSource` to render one post for unseen revisions and record all of them in a single SQLite transaction after delivery. The client checks each archive against the HTTPS index and reads the changelog in memory. Security labels come from changelog text and advisory IDs.
 - `internal/distrosec` — Ubuntu USN JSON client (`ubuntu.go`), Debian DSA RDF client (`debian.go`), exposure/impact classification (`classify.go`), MarkdownV2 formatter with capped, plain-escaped fields whose URLs are removed except ubuntu.com / debian.org links (`notice.go` `plainText`, `format.go`), filtering `Source` (`source.go`; an Ubuntu fetch with no notice for the release is an error). No LLM.
 - `internal/drupalsec` — drupal.org security advisory source: feed client (`gofeed`), HTML field parser (`client.go`), MarkdownV2 formatter (`format.go`), `Source` + `Seeder` (`source.go`). No LLM.
 - `internal/digest` — phase 2 orchestrator + `render.go` (MarkdownV2 layout + chunk splitter).
@@ -100,6 +101,13 @@ Both `telegram.New` and `news.NewFeedFetcher` unconditionally install their own 
 - Keep the issue's Project status current: **Backlog** for work awaiting triage, scoping or its release, **Ready** once scoped, **In progress** when implementation starts, and **In review** when its PR is ready. Closing an issue sets **Done** automatically; reopening it returns it to **Backlog**. Local implementation without a review-ready PR stays **In progress**.
 - Link implementation PRs to issues. Use `Closes #123` only when the PR completes that issue; use `Refs #123` for partial work. Keep planning in issues rather than duplicate draft Project cards.
 - Preserve agreed priorities and release scope. Use the [release milestones](https://github.com/olegiv/it-digest-bot/milestones), and leave start dates, target dates and milestone due dates empty until explicitly agreed.
+
+### GitHub issue creation
+
+- Before creating any GitHub issue, read every page of the target repository's labels and enabled issue types. Use their exact names.
+- Always set both the native GitHub **Type** and **Labels** on the issue at creation. Pair defects with `Bug` and `bug`, new functionality with `Feature` and `enhancement`, and maintenance with `Task` and `maintenance`. For other work, use `Task` and the best matching category label. Add all applicable area and cross-cutting labels, such as `area: watchers`, `dependencies`, or `security`.
+- If the creation tool omits either field, immediately update the same issue through the GitHub API. Read the issue back and verify its type and labels before updating the Project. Correct any mismatch and verify again.
+- If no suitable option exists or permissions prevent an update, report the gap. Ask before creating new labels or types.
 
 ## Shared Claude Code tooling
 

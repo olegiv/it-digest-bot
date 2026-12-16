@@ -8,7 +8,7 @@
 [![Go version](https://img.shields.io/github/go-mod/go-version/olegiv/it-digest-bot?logo=go)](go.mod)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 
-Posts Claude Code, Go, PHP and stable iOS/macOS release announcements and new Drupal and PHP security advisories (plus opt-in Ubuntu and Debian security advisories for chosen packages) — plus daily AI news digests — to the Telegram channel [@it_digest_info](https://t.me/it_digest_info). Single static Go binary, scheduled by **systemd timers** on plain Ubuntu. No Docker, no web server, no long-running daemon.
+Posts Claude Code, Go, PHP and stable iOS/macOS release announcements, SURY PHP package updates for Debian 13 and new Drupal and PHP security advisories (plus opt-in Ubuntu and Debian security advisories for chosen packages) — plus daily AI news digests — to the Telegram channel [@it_digest_info](https://t.me/it_digest_info). Single static Go binary, scheduled by **systemd timers** on plain Ubuntu. No Docker, no web server, no long-running daemon.
 
 ## Architecture
 
@@ -35,6 +35,10 @@ Posts Claude Code, Go, PHP and stable iOS/macOS release announcements and new Dr
  │                 │      HTTPS      ┌──────────────┐
  │                 │ ─────────────▶  │  GitHub API  │   PHP security
  │                 │ ◀─────────────  │  php-src     │   advisories (GHSA)
+ │                 │                 └──────────────┘
+ │                 │      HTTPS      ┌──────────────┐
+ │                 │ ─────────────▶  │  SURY PHP    │   Debian 13 packages
+ │                 │ ◀─────────────  │  trixie      │   + changelogs
  │                 │                 └──────────────┘
  │                 │      HTTPS      ┌──────────────┐
  │                 │ ─────────────▶  │  drupal.org  │   security advisories
@@ -94,7 +98,7 @@ export TELEGRAM_BOT_TOKEN=123456:AA...
 # 5. apply SQLite migrations to a local db
 ./bin/digest migrate --config config.toml
 
-# 6. do a real check against downloads.claude.ai + GitHub + go.dev + php.net + drupal.org + developer.apple.com + Telegram
+# 6. do a real check against downloads.claude.ai + GitHub + go.dev + php.net + packages.sury.org + drupal.org + developer.apple.com + Telegram
 ./bin/digest watch --config config.toml
 ```
 
@@ -162,7 +166,7 @@ A third systemd timer handles **daily server-side backups** automatically — no
 
 | Command                 | What it does                                                       |
 |-------------------------|--------------------------------------------------------------------|
-| `digest watch`          | Check Claude Code, stable Go, PHP and stable iOS/macOS releases and new Drupal, PHP and (opt-in) Ubuntu/Debian security advisories; post what is new. |
+| `digest watch`          | Check Claude Code, stable Go, PHP and stable iOS/macOS releases, SURY PHP revisions for Debian 13 and new Drupal, PHP and (opt-in) Ubuntu/Debian security advisories; post what is new. |
 | `digest daily`          | Build and post the daily AI news digest via Claude.                |
 | `digest post --dry-run` | Render a sample release post to stdout without sending anything.   |
 | `digest migrate`        | Apply pending SQLite schema migrations.                            |
@@ -180,7 +184,7 @@ All non-secret settings live in `config.toml`. See [`config.example.toml`](./con
 | `[telegram]`      | `channel`      | yes      | —                        | e.g. `@your_channel` |
 | `[telegram]`      | `admin_chat`   | no       | (falls back to `channel`) | Destination for OnFailure alerts. Set it to a private chat: alerts that fall back to the public channel omit the hostname, and `config-check` warns |
 | `[database]`      | `path`         | yes      | —                        | SQLite file path |
-| `[watch]`         | `exclude`      | no       | `[]` (nothing excluded)  | Exclusion list: watch source IDs to skip (`claude-code`, `go`, `php`, `php-security`, `drupal-security`, `ios`, `macos`, `ubuntu-security`, `debian-security`); an unknown ID is an error |
+| `[watch]`         | `exclude`      | no       | `[]` (nothing excluded)  | Exclusion list: watch source IDs to skip (`claude-code`, `go`, `php`, `php-security`, `sury-php`, `drupal-security`, `ios`, `macos`, `ubuntu-security`, `debian-security`); an unknown ID is an error |
 | `[claudecode]`    | `npm_package`  | yes      | `@anthropic-ai/claude-code` | The name posted versions are recorded under, and the npm link in the post; the version comes from the native `latest` release channel. Required even when `claude-code` is in `[watch] exclude` |
 | `[claudecode]`    | `github_repo`  | yes      | `anthropics/claude-code` | Required even when `claude-code` is in `[watch] exclude` |
 | `[drupal_security]` | `feed_url`   | no       | `https://www.drupal.org/security/all/rss.xml` | Override only; `https`, or `http` for `localhost`/loopback fixtures; no credentials, query string or fragment |
@@ -199,14 +203,14 @@ All non-secret settings live in `config.toml`. See [`config.example.toml`](./con
 | `[log]`           | `format`       | no       | `json`                   | `json` / `text` |
 | `[[feed]]`        | `name`, `url`  | phase 2  | —                        | One block per feed |
 
-`[watch] exclude` is an exclusion list: a `digest watch` source whose ID is in it is skipped. Without the list nothing is excluded, so existing configs need no change. The IDs, in run order, are `claude-code`, `go`, `php`, `php-security`, `drupal-security`, `ios`, `macos`, `ubuntu-security` and `debian-security`; `config.example.toml` shows them all inside the list, each on its own commented line, so uncommenting one excludes that source. For example, to skip PHP security advisories and Go releases:
+`[watch] exclude` is an exclusion list: a `digest watch` source whose ID is in it is skipped. Without the list nothing is excluded, so existing configs need no change. The IDs, in run order, are `claude-code`, `go`, `php`, `php-security`, `sury-php`, `drupal-security`, `ios`, `macos`, `ubuntu-security` and `debian-security`; `config.example.toml` shows them all inside the list, each on its own commented line, so uncommenting one excludes that source. For example, to skip PHP security advisories and Go releases:
 
 ```toml
 [watch]
 exclude = ["php-security", "go"]
 ```
 
-Ubuntu and Debian still run only with their package lists. An excluded source fetches, posts and records nothing, and each run logs one `watch source excluded` line for it: at Info, or at Warn for the four security sources (`php-security`, `drupal-security`, `ubuntu-security`, `debian-security`), whose advisories then stop. Removing it from the list resumes it from what `releases_seen` holds: it posts the unseen items its upstream lists now, at most ten posts per run across all sources (first-run notices not counted). Items over the cap are not queued: a later run posts them only if the upstream still lists them. Distro advisories older than seven days are recorded without a post, and releases that came and went while the source was excluded are not posted. A seeding source (`php`, `php-security`, `drupal-security`, `ios`, `macos`) with no `releases_seen` rows instead records the current items as a baseline and posts one notice; the other sources have no baseline step.
+Ubuntu and Debian still run only with their package lists. An excluded source fetches, posts and records nothing, and each run logs one `watch source excluded` line for it: at Info, or at Warn for the four security sources (`php-security`, `drupal-security`, `ubuntu-security`, `debian-security`), whose advisories then stop. Removing it from the list resumes it from what `releases_seen` holds: it posts the unseen items its upstream lists now, at most ten posts per run across all sources (first-run notices not counted). Items over the cap are not queued: a later run posts them only if the upstream still lists them. Distro advisories older than seven days are recorded without a post, and releases that came and went while the source was excluded are not posted. A seeding source (`php`, `php-security`, `sury-php`, `drupal-security`, `ios`, `macos`) with no `releases_seen` rows instead records the current items as a baseline and posts one notice; the other sources have no baseline step.
 
 `digest watch` and `digest config-check` check the IDs: an unknown, empty or repeated ID makes them exit with an error that names the entry, so a typo cannot leave a source running; the other commands ignore the IDs. A value that is not a list of strings (`exclude = "go"` without brackets) or a misspelt key is a TOML error, and like any config error it stops every command that loads the full config, `digest daily` included. The failure alert still goes out: `digest notify` reads only `[telegram]` and `[log]`. Config keys must be lower case, because the TOML decoder would otherwise match `EXCLUDE` to `exclude` and pick one of two spellings at random. `digest config-check` prints the list and the sources that will run, marks the settings of excluded sources, and warns when none would; `digest watch` logs the same warning and does not fail because of it (it still opens the database, so a database error fails the run as usual). The `[claudecode]` keys stay required even when `claude-code` is excluded. A build without `[watch]` support (v0.5.0 or older, or a `main` build from before this change) rejects the `[watch]` section, header included; `make rollback` checks for this before swapping binaries.
 
@@ -238,12 +242,15 @@ failed, which sends the usual failure alert.
 
 Stable iOS and macOS releases are tracked by default too. `digest watch` reads the Apple Developer releases feed and keeps only titles of the exact form `iOS 27.0.1 (24A446)` / `macOS Tahoe 26.1 (25B78)`; betas, RCs, iPadOS/watchOS/tvOS/visionOS and Xcode are ignored. Each new version (deduplicated per platform under `releases_seen` package `ios` / `macos`) is posted with its build number, release-notes link and Apple's security-content index. Updates to an older major branch (e.g. iOS 18.7.10 while iOS 27 is current) are posted too, marked as an older-branch update. As with Drupal, each platform's first run records the feed's current releases as the baseline and posts a single "now tracked" notice.
 
-PHP is tracked by two sources, on by default, that run in the same hourly `digest watch` pass as Go:
+Three PHP sources run by default in the hourly `digest watch` pass.
 
 - **Releases** (`releases_seen` package `php`): php.net's `releases/active.php` lists the latest release of every supported branch. Each new branch tip is posted with its branch status (first release of a new branch, current branch, or older branch), the release date, and links to the announcement, ChangeLog and downloads. Releases php.net tags as `security` are marked as security releases. A coordinated multi-branch release is posted oldest branch first.
 - **Security advisories** (`releases_seen` package `php-security`, keyed by GHSA ID): the PHP project publishes its advisories as GitHub security advisories on `php/php-src`. Each new published, non-withdrawn advisory is posted with severity and CVSS score, CVE, CWE, affected and fixed versions, and the first paragraph of the description; `scheme://…` and `www.…` links in the summary and excerpt are removed except https links to php.net and github.com/php/…, since Telegram would auto-link them; bare domains (`example.com`) are not removed. One unauthenticated request per hour fits GitHub's 60 requests/hour limit; `GITHUB_TOKEN` raises it. An empty advisory list from GitHub fails the run (php-src always has advisories), so the first-run baseline is only taken from a real list.
+- **SURY PHP for Debian 13** (`sury-php`) follows the latest full source version of each `phpX.Y` branch in [SURY's trixie index](https://packages.sury.org/php/dists/trixie/main/source/Sources.gz), including legacy branches, Debian epochs and packaging revisions. For example, moving from `8.4.28-4+debsuryorg13.1+1` to `8.4.28-5+debsuryorg13.1+1` triggers an update. This feed is independent of `[debian_security]`. It tracks repository publications, so architecture-specific binary availability can differ.
 
-Both PHP sources seed on their first run, like Drupal: the current branch tips and the published advisories are recorded as the baseline and one "now tracked" notice is posted per source.
+Each PHP source records its initial baseline and posts one notice. On subsequent runs, SURY groups all changed branches into one message. It checks each source archive's size and SHA-256 against the HTTPS index and reads `debian/changelog` in memory. Excerpts cover changes since the last recorded build, including intermediate revisions still in the changelog. Matching summaries share one section. CVE/GHSA references and security wording take priority over regression fixes, other fixes, upstream releases and packaging notes. These labels reflect the changelog and do not imply a severity rating. The audit log retains the full list of advisory IDs when the post is shortened. The watcher rejects changelogs with more than 512 distinct advisory IDs per branch or version fields over 64 bytes. The index is trusted over HTTPS. The watcher does not verify APT signatures or install packages.
+
+A failed archive check, changelog read or send leaves the group unrecorded for the next run. Use `digest watch --dry-run` to preview changes or add `"sury-php"` to `[watch] exclude` to skip this source.
 
 Ubuntu and Debian security advisories are opt-in and meant for the software your web servers run. Each source runs only when its `packages` list is set in `[ubuntu_security]` / `[debian_security]`:
 
@@ -281,7 +288,7 @@ No milestone has a due date.
 
 Already shipped:
 
-- Release watchers: Claude Code (native release channel and GitHub), Go (go.dev), PHP (php.net), PHP security advisories (GitHub API), Drupal security advisories (drupal.org RSS), iOS and macOS (Apple Developer releases RSS), and opt-in Ubuntu and Debian security advisories.
+- Release watchers: Claude Code (native release channel and GitHub), Go (go.dev), PHP (php.net), PHP security advisories (GitHub API), SURY PHP package revisions (Debian 13), Drupal security advisories (drupal.org RSS), iOS and macOS (Apple Developer releases RSS), and opt-in Ubuntu and Debian security advisories.
 - Daily AI digest: the `daily` command fetches all configured feeds in parallel, dedupes against `articles_seen`, sends the new articles from the lookback window (48 hours by default) to Claude via `POST /v1/messages` for ranking and summaries, renders a MarkdownV2 post grouped by source, and splits it into chunks under Telegram's 4096-byte cap if needed.
 
 See [CHANGELOG.md](./CHANGELOG.md) for release notes.
@@ -341,6 +348,7 @@ Test coverage targets (spec): ≥ 70% on `internal/claudecode`, `internal/telegr
 | releasewatch      | ~89%     |
 | store             | ~78%     |
 | strs              | ~100%    |
+| suryphp           | ~93%     |
 | telegram          | ~92%     |
 | version           | ~100%    |
 
