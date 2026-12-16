@@ -7,14 +7,34 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+## [0.6.2] — 2026-12-16
+
+### Upgrade notes
+
+- **No configuration change or database migration is needed.** The
+  SURY watcher runs independently of the Debian security package list.
+  Allow HTTPS access to `packages.sury.org`.
+- To disable the watcher, add `"sury-php"` to `[watch] exclude`. Remove
+  that entry before rolling back because older binaries reject it.
+
 ### Added
 
-- `digest watch` tracks SURY PHP source packages for Debian 13 by default
-  ([#51](https://github.com/olegiv/it-digest-bot/issues/51)). The first run
-  posts one baseline notice. Subsequent runs group changed branches into
-  one post with full revisions, changelog highlights and security references.
-  Add `"sury-php"` to `[watch] exclude` to skip it. Older binaries reject
-  that ID, so remove it before rolling back.
+- `digest watch` now tracks SURY PHP source packages for Debian 13
+  (trixie) by default, including packaging fixes that leave the upstream
+  PHP version unchanged. The first run sends one Telegram notice listing
+  current versions. Later runs group updated branches into one post with
+  full revisions, changelog highlights and security references. Binary
+  packages may reach individual architectures later
+  ([#51](https://github.com/olegiv/it-digest-bot/issues/51)).
+
+### Changed
+
+- Updated `golang.org/x/net` to `v0.65.0`, `golang.org/x/sys` to
+  `v0.51.0` and `golang.org/x/text` to `v0.45.0`
+  ([#50](https://github.com/olegiv/it-digest-bot/pull/50)).
+- Updated the indirect dependency `github.com/ncruces/go-strftime` to
+  `v1.2.1` for a fix to date parsing with underscore separators
+  ([#52](https://github.com/olegiv/it-digest-bot/issues/52)).
 
 ## [0.6.1] — 2026-12-08
 
@@ -774,7 +794,8 @@ Initial public release.
 - Full local security audit, all actionable findings (1 HIGH, 4 MEDIUM, 4 LOW)
   closed in source before the initial release.
 
-[Unreleased]: https://github.com/olegiv/it-digest-bot/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/olegiv/it-digest-bot/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/olegiv/it-digest-bot/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/olegiv/it-digest-bot/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/olegiv/it-digest-bot/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/olegiv/it-digest-bot/compare/v0.4.1...v0.5.0
