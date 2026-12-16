@@ -109,6 +109,18 @@ Both `telegram.New` and `news.NewFeedFetcher` unconditionally install their own 
 - If the creation tool omits either field, immediately update the same issue through the GitHub API. Read the issue back and verify its type and labels before updating the Project. Correct any mismatch and verify again.
 - If no suitable option exists or permissions prevent an update, report the gap. Ask before creating new labels or types.
 
+## GitHub release notes
+
+- Write each prose paragraph and each list item's prose on one physical line. GitHub Releases renders wrapped lines as forced breaks. When adapting `CHANGELOG.md`, join wrapped prose with spaces and preserve headings, separate bullets, blank lines, links and code blocks. Never publish a raw changelog excerpt.
+- Create new releases as drafts. Before publishing, check the draft's rendered HTML with the command below using its numeric GitHub release ID. Stop on failure, fix the notes and repeat the check. Verify headings, lists and links against the intended notes.
+- Run the same check on the live release after every publication or edit. Confirm the tag and rendered content before reporting success.
+
+```bash
+gh api -H 'Accept: application/vnd.github.full+json' \
+  "repos/olegiv/it-digest-bot/releases/${release_id:?Set the numeric release ID}" |
+  jq -e '.body_html | strings | select(test("\\S")) | test("<br\\s*/?>"; "i") | not'
+```
+
 ## Shared Claude Code tooling
 
 Shared agents, commands and hooks live in the `olegiv/claude-code-support-tools` git submodule at `.claude/shared` and surface through relative symlinks under `.claude/agents/`, `.claude/commands/` and `.claude/hooks/` (the Go toolchain and `go test` hooks in `.claude/settings.json`). Run `git submodule update --init` after cloning, or the symlinks dangle and the hooks silently do nothing. Treat the symlinked files as read-only — edits belong upstream; bump the pinned commit with `git submodule update --remote .claude/shared` and commit the new pointer. `.claude/settings.local.json` is personal and gitignored.
