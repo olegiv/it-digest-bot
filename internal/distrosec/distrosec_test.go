@@ -605,6 +605,33 @@ func ubuntuPage(first, n, total int, bad bool) string {
 	return fmt.Sprintf(`{"notices":[%s],"total_results":%d}`, strings.Join(items, ","), total)
 }
 
+func TestUbuntuRetriesOnlyTimedOutPage(t *testing.T) {
+	t.Parallel()
+	var first, second atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("offset") {
+		case "0":
+			first.Add(1)
+			_, _ = io.WriteString(w, ubuntuPage(1, 20, 21, false))
+		case "20":
+			if second.Add(1) == 1 {
+				<-r.Context().Done()
+				return
+			}
+			_, _ = io.WriteString(w, ubuntuPage(21, 1, 21, false))
+		default:
+			http.Error(w, "unexpected offset", http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+
+	h := httpx.New(httpx.WithTimeout(500*time.Millisecond), httpx.WithSleep(nopSleep), httpx.WithMaxRetries(1))
+	notices, _, err := NewUbuntuClient(h, "noble").SetURL(srv.URL).Fetch(t.Context())
+	if err != nil || len(notices) != 21 || first.Load() != 1 || second.Load() != 2 {
+		t.Fatalf("notices=%d page calls=%d,%d err=%v", len(notices), first.Load(), second.Load(), err)
+	}
+}
+
 // TestUbuntuPaging: the second page is read only when total_results says
 // there is one, and a failing second page fails the fetch with its offset
 // while the first page's warnings still reach the log.

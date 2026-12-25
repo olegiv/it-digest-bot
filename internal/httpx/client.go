@@ -292,7 +292,10 @@ func (c *Client) Do(ctx context.Context, req *http.Request) (*http.Response, err
 			}
 			err = c.sanitizeError(err)
 			lastErr = err
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			// Client.Timeout also wraps DeadlineExceeded. A GET may use the
+			// remaining retry budget while its caller is still waiting.
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) ||
+				(req.Method != http.MethodGet && errors.Is(err, context.DeadlineExceeded)) {
 				return nil, err
 			}
 			if !c.shouldRetry(0, err) {

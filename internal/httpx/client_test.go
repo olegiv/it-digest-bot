@@ -489,6 +489,59 @@ func TestRetryPolicyStopsOnNotRetryableError(t *testing.T) {
 	}
 }
 
+type deadlineTransport struct{ calls atomic.Int32 }
+
+func (tr *deadlineTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	tr.calls.Add(1)
+	return nil, context.DeadlineExceeded
+}
+
+func TestAttemptTimeoutRetryBudget(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		method string
+		want   int32
+	}{
+		{http.MethodGet, 3},
+		{http.MethodPost, 1},
+	} {
+		transport := &deadlineTransport{}
+		c := New(WithHTTPClient(&http.Client{Transport: transport}), WithSleep(nopSleep), WithMaxRetries(2))
+		req, _ := http.NewRequest(tc.method, "https://example.invalid/", nil)
+		_, err := c.Do(t.Context(), req)
+		if !errors.Is(err, context.DeadlineExceeded) || transport.calls.Load() != tc.want {
+			t.Errorf("%s attempts=%d, want %d, err=%v", tc.method, transport.calls.Load(), tc.want, err)
+		}
+	}
+}
+
+func TestAttemptTimeoutStopsWithCaller(t *testing.T) {
+	t.Parallel()
+	transport := &deadlineTransport{}
+	client := &http.Client{Transport: transport}
+	req, _ := http.NewRequest(http.MethodGet, "https://example.invalid/", nil)
+
+	expired, stop := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer stop()
+	c := New(WithHTTPClient(client), WithSleep(nopSleep))
+	_, err := c.Do(expired, req)
+	if !errors.Is(err, context.DeadlineExceeded) || transport.calls.Load() > 1 {
+		t.Fatalf("caller deadline: attempts=%d err=%v", transport.calls.Load(), err)
+	}
+
+	transport.calls.Store(0)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c = New(WithHTTPClient(client), WithSleep(func(ctx context.Context, delay time.Duration) error {
+		cancel()
+		return sleepCtx(ctx, delay)
+	}))
+	_, err = c.Do(ctx, req)
+	if !errors.Is(err, context.Canceled) || transport.calls.Load() != 1 {
+		t.Fatalf("canceled backoff: attempts=%d err=%v", transport.calls.Load(), err)
+	}
+}
+
 type roundTripErr struct{}
 
 func (roundTripErr) RoundTrip(*http.Request) (*http.Response, error) {
