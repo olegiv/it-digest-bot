@@ -43,7 +43,7 @@ func newWatchCmd(flags *rootFlags) *cobra.Command {
 			}
 			// Keep Telegram on its own client because telegram.New installs a
 			// defensive URL sanitizer on the injected client.
-			apiHTTP := httpx.New()
+			apiHTTP := httpx.New(httpx.WithGETRecoveryLogger(log))
 			tgHTTP := httpx.New()
 			sources := watchSources(cfg, apiHTTP, log)
 			if len(sources) == 0 {

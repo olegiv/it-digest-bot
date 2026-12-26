@@ -240,6 +240,21 @@ hostile upstream cannot stall the run. As a backstop, `it-digest-watch.service`
 sets `TimeoutStartSec=10min`: a run that still hangs is stopped and marked
 failed, which sends the usual failure alert.
 
+When the shared HTTP client retries a GET and receives 2xx headers,
+`digest watch` logs one INFO event, `GET recovered after retry`. Drupal's
+separate 404 retries produce their own warnings and don't count toward
+this event.
+
+The event includes the host, total attempts, ordered retry reasons (such as
+`timeout`, `http_503` or `transport`), final status and elapsed milliseconds
+including backoff. Ubuntu notice requests also include the numeric page
+`offset` (0 or 20). The event omits the URL path and query string.
+
+A slow first-attempt success produces no recovery event. Neither a slow
+success nor a recovered retry triggers a Telegram failure alert. Check
+`watch complete` for the run outcome, since reading or parsing the response
+can still fail.
+
 Stable iOS and macOS releases are tracked by default too. `digest watch` reads the Apple Developer releases feed and keeps only titles of the exact form `iOS 27.0.1 (24A446)` / `macOS Tahoe 26.1 (25B78)`; betas, RCs, iPadOS/watchOS/tvOS/visionOS and Xcode are ignored. Each new version (deduplicated per platform under `releases_seen` package `ios` / `macos`) is posted with its build number, release-notes link and Apple's security-content index. Updates to an older major branch (e.g. iOS 18.7.10 while iOS 27 is current) are posted too, marked as an older-branch update. As with Drupal, each platform's first run records the feed's current releases as the baseline and posts a single "now tracked" notice.
 
 Three PHP sources run by default in the hourly `digest watch` pass.

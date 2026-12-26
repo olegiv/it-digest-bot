@@ -3,7 +3,9 @@ package httpx
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -593,5 +595,79 @@ func TestRedirectDropsAPIKeyHeaderAcrossHosts(t *testing.T) {
 	_ = resp.Body.Close()
 	if got := gotKey.Load(); got != "secret" {
 		t.Errorf("same-host redirect: key = %q, want it kept", got)
+	}
+}
+
+func TestRetryReasonWrappedDeadline(t *testing.T) {
+	t.Parallel()
+	// net/http wraps the transport error in a URL error. Its Timeout method
+	// only checks the immediate cause, which may itself wrap the deadline.
+	err := &url.Error{Op: "Get", Err: fmt.Errorf("waiting for headers: %w", context.DeadlineExceeded)}
+	if got := retryReason(err); got != "timeout" {
+		t.Fatalf("retryReason = %q, want timeout", got)
+	}
+}
+
+type recoveryTransport struct {
+	calls int
+	final int
+}
+
+func (tr *recoveryTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	tr.calls++
+	switch tr.calls {
+	case 1:
+		return nil, context.DeadlineExceeded
+	case 2:
+		return nil, errors.New("transport-secret")
+	case 3:
+		return &http.Response{StatusCode: 503, Body: http.NoBody}, nil
+	default:
+		return &http.Response{StatusCode: tr.final, Body: http.NoBody}, nil
+	}
+}
+
+func TestGETRecoveryLog(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		method  string
+		final   int
+		wantLog bool
+	}{
+		{http.MethodGet, 200, true},
+		{http.MethodGet, 404, false},
+		{http.MethodPost, 200, false},
+	} {
+		var logs strings.Builder
+		log := slog.New(slog.NewJSONHandler(&logs, nil))
+		tr := &recoveryTransport{final: tc.final}
+		if tc.method == http.MethodPost {
+			tr.calls = 2 // Retry a 503, since POST timeouts stop immediately.
+		}
+		c := New(WithHTTPClient(&http.Client{Transport: tr}), WithSleep(nopSleep), WithGETRecoveryLogger(log))
+		req, _ := http.NewRequest(tc.method, "https://user:secret@example.invalid/path-secret?key=query-secret&offset=20", nil)
+		resp, err := c.Do(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		got := logs.String()
+		if !tc.wantLog {
+			if got != "" {
+				t.Errorf("%s %d unexpected recovery: %s", tc.method, tc.final, got)
+			}
+			continue
+		}
+		if strings.Count(got, "\n") != 1 || strings.Contains(got, "secret") || strings.Contains(got, "offset") {
+			t.Fatalf("unexpected recovery log: %s", got)
+		}
+		for _, field := range []string{
+			`"level":"INFO"`, `"msg":"GET recovered after retry"`, `"host":"example.invalid"`,
+			`"attempts":4`, `"reasons":["timeout","transport","http_503"]`, `"status":200`, `"elapsed_ms":`,
+		} {
+			if !strings.Contains(got, field) {
+				t.Errorf("missing %s in %s", field, got)
+			}
+		}
 	}
 }

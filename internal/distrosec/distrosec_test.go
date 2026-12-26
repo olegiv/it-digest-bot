@@ -2,6 +2,7 @@ package distrosec
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -607,28 +608,88 @@ func ubuntuPage(first, n, total int, bad bool) string {
 
 func TestUbuntuRetriesOnlyTimedOutPage(t *testing.T) {
 	t.Parallel()
-	var first, second atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Query().Get("offset") {
-		case "0":
-			first.Add(1)
-			_, _ = io.WriteString(w, ubuntuPage(1, 20, 21, false))
-		case "20":
-			if second.Add(1) == 1 {
-				<-r.Context().Done()
-				return
-			}
-			_, _ = io.WriteString(w, ubuntuPage(21, 1, 21, false))
-		default:
-			http.Error(w, "unexpected offset", http.StatusBadRequest)
-		}
-	}))
-	defer srv.Close()
+	for _, offset := range []int{0, 20} {
+		t.Run(strconv.Itoa(offset), func(t *testing.T) {
+			t.Parallel()
+			var first, second atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Query().Get("offset") {
+				case "0":
+					if first.Add(1) == 1 && offset == 0 {
+						<-r.Context().Done()
+						return
+					}
+					_, _ = io.WriteString(w, ubuntuPage(1, 20, 21, false))
+				case "20":
+					if second.Add(1) == 1 && offset == 20 {
+						<-r.Context().Done()
+						return
+					}
+					_, _ = io.WriteString(w, ubuntuPage(21, 1, 21, false))
+				default:
+					http.Error(w, "unexpected offset", http.StatusBadRequest)
+				}
+			}))
+			defer srv.Close()
 
-	h := httpx.New(httpx.WithTimeout(500*time.Millisecond), httpx.WithSleep(nopSleep), httpx.WithMaxRetries(1))
-	notices, _, err := NewUbuntuClient(h, "noble").SetURL(srv.URL).Fetch(t.Context())
-	if err != nil || len(notices) != 21 || first.Load() != 1 || second.Load() != 2 {
-		t.Fatalf("notices=%d page calls=%d,%d err=%v", len(notices), first.Load(), second.Load(), err)
+			var logs strings.Builder
+			log := slog.New(slog.NewJSONHandler(&logs, nil))
+			h := httpx.New(httpx.WithTimeout(500*time.Millisecond), httpx.WithSleep(nopSleep), httpx.WithMaxRetries(1),
+				httpx.WithGETRecoveryLogger(log))
+			endpoint := srv.URL + "/private-path?key=secret&offset=999"
+			notices, _, err := NewUbuntuClient(h, "noble").SetURL(endpoint).Fetch(t.Context())
+			if err != nil || len(notices) != 21 || first.Load()+second.Load() != 3 {
+				t.Fatalf("notices=%d page calls=%d,%d err=%v", len(notices), first.Load(), second.Load(), err)
+			}
+			got := logs.String()
+			var event struct {
+				Offset  *int     `json:"offset"`
+				Reasons []string `json:"reasons"`
+			}
+			if json.Unmarshal([]byte(got), &event) != nil || event.Offset == nil || *event.Offset != offset ||
+				!slices.Equal(event.Reasons, []string{"timeout"}) ||
+				strings.Contains(got, "private-path") || strings.Contains(got, "secret") {
+				t.Fatalf("recovery log: %s", got)
+			}
+		})
+	}
+}
+
+func TestUbuntuRetryRunOutcome(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                      string
+		failures                  int
+		wantRecovery, wantFailure bool
+	}{
+		{"slow success", 0, false, false},
+		{"recovered", 1, true, false},
+		{"exhausted", 2, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if int(calls.Add(1)) <= tc.failures {
+					http.Error(w, "busy", http.StatusServiceUnavailable)
+					return
+				}
+				time.Sleep(25 * time.Millisecond)
+				_, _ = io.WriteString(w, ubuntuPage(1, 1, 1, false))
+			}))
+			defer srv.Close()
+			var logs strings.Builder
+			log := slog.New(slog.NewJSONHandler(&logs, nil))
+			h := httpx.New(httpx.WithSleep(nopSleep), httpx.WithMaxRetries(1), httpx.WithGETRecoveryLogger(log))
+			// The fixture only covers nginx, so there is nothing to publish.
+			src := NewUbuntuSource(NewUbuntuClient(h, "noble").SetURL(srv.URL), []string{"apache2"})
+			bot := &recordingSender{}
+			runner := releasewatch.Runner{Sources: []releasewatch.Source{src}, Bot: bot, Logger: log}
+			_, err := runner.Run(t.Context())
+			if (err != nil) != tc.wantFailure || len(bot.messages) != 0 ||
+				strings.Contains(logs.String(), "GET recovered after retry") != tc.wantRecovery {
+				t.Fatalf("err=%v messages=%d logs=%s", err, len(bot.messages), logs.String())
+			}
+		})
 	}
 }
 
