@@ -137,7 +137,7 @@ func (c *UbuntuClient) fetchPage(ctx context.Context, offset int) ([]byte, error
 		return nil, fmt.Errorf("build ubuntu notices request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := c.http.Do(ctx, req)
+	resp, err := c.http.DoPage(ctx, req, offset)
 	if err != nil {
 		return nil, fmt.Errorf("fetch ubuntu notices: %w", err)
 	}

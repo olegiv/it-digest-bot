@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -90,6 +91,7 @@ type Client struct {
 	sleep        func(context.Context, time.Duration) error
 	urlSanitizer func(*url.URL) string
 	retryable    RetryPolicy
+	recoveryLog  *slog.Logger
 }
 
 // RetryPolicy decides whether Do may retry after one attempt: status is the
@@ -133,6 +135,12 @@ func NotSent(err error) bool {
 
 // Option configures the client at construction time.
 type Option func(*Client)
+
+// WithGETRecoveryLogger logs one event when a retried GET returns 2xx headers.
+// Reading and validating the body remain the caller's responsibility.
+func WithGETRecoveryLogger(log *slog.Logger) Option {
+	return func(cl *Client) { cl.recoveryLog = log }
+}
 
 // WithHTTPClient installs a custom *http.Client (e.g. from httptest). Its
 // own CheckRedirect applies; the https → http refusal of the default client
@@ -234,6 +242,16 @@ func New(opts ...Option) *Client {
 	return c
 }
 
+// DoPage adds the caller's numeric page offset to this request's recovery
+// log. Use a client copy so concurrent requests keep their own metadata.
+func (c *Client) DoPage(ctx context.Context, req *http.Request, offset int) (*http.Response, error) {
+	page := *c
+	if page.recoveryLog != nil {
+		page.recoveryLog = page.recoveryLog.With("offset", offset)
+	}
+	return page.Do(ctx, req)
+}
+
 // Do executes req with retry/backoff. The caller is responsible for closing
 // the response body on success.
 //
@@ -252,6 +270,11 @@ func (c *Client) Do(ctx context.Context, req *http.Request) (*http.Response, err
 	req = req.WithContext(ctx)
 
 	var lastErr error
+	var reasons []string
+	var started time.Time
+	if req.Method == http.MethodGet && c.recoveryLog != nil {
+		started = time.Now()
+	}
 	attempts := 0
 	for attempt := 0; attempt <= c.maxRetries; attempt++ {
 		if attempt > 0 {
@@ -278,6 +301,9 @@ func (c *Client) Do(ctx context.Context, req *http.Request) (*http.Response, err
 			}
 			if err := c.sleep(ctx, delay); err != nil {
 				return nil, err
+			}
+			if !started.IsZero() {
+				reasons = append(reasons, retryReason(lastErr))
 			}
 		}
 
@@ -308,6 +334,11 @@ func (c *Client) Do(ctx context.Context, req *http.Request) (*http.Response, err
 			continue
 		}
 		if !c.shouldRetry(resp.StatusCode, nil) {
+			if len(reasons) > 0 && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				c.recoveryLog.InfoContext(ctx, "GET recovered after retry",
+					"host", req.URL.Hostname(), "attempts", attempts, "reasons", reasons,
+					"status", resp.StatusCode, "elapsed_ms", time.Since(started).Milliseconds())
+			}
 			return resp, nil
 		}
 		// retryable status — drain + close and loop.
@@ -317,6 +348,20 @@ func (c *Client) Do(ctx context.Context, req *http.Request) (*http.Response, err
 	}
 	return nil, fmt.Errorf("%s %s: giving up after %d attempts: %w",
 		req.Method, c.urlSanitizer(req.URL), attempts, lastErr)
+}
+
+// Log only classifications. Raw transport errors can contain credentials.
+func retryReason(err error) string {
+	if se, ok := errors.AsType[*statusError](err); ok {
+		return "http_" + strconv.Itoa(se.status)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+		return "timeout"
+	}
+	return "transport"
 }
 
 // sanitizeError rewrites the URL inside net/http's *url.Error with the
